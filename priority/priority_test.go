@@ -2,7 +2,9 @@ package priority
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/yuninks/timerx/logger"
 	"sync"
 	"testing"
 	"time"
@@ -183,26 +185,22 @@ func TestConcurrentAccess(t *testing.T) {
 
 // 错误处理测试
 func TestErrorScenarios(t *testing.T) {
+	ctx := context.Background()
 	t.Run("Redis连接失败", func(t *testing.T) {
-		ctx := context.Background()
-
-		priority, _ := InitPriority(ctx, getRedis(), "test", 100)
-		_, err := priority.setPriority()
-
-		assert.Error(t, err)
+		client := new(MockRedisClient)
+		failure := errors.New("redis connection refused")
+		client.On("Eval", ctx, mock.Anything, mock.Anything, mock.Anything).Return(redis.NewCmdResult(nil, failure)).Once()
+		p := &Priority{redis: client, ctx: ctx, logger: logger.NewLogger(), redisKey: "test", expireTime: time.Minute}
+		_, err := p.setPriority()
+		assert.ErrorIs(t, err, failure)
+		client.AssertExpectations(t)
 	})
-
 	t.Run("Redis返回值解析错误", func(t *testing.T) {
-		ctx := context.Background()
-
-		priority := &Priority{
-			redis:    getRedis(),
-			redisKey: "timer:{test}:priority_",
-			priority: 100,
-			ctx:      ctx,
-		}
-
-		_, err := priority.getCurrentPriority()
+		client := new(MockRedisClient)
+		client.On("Get", ctx, "test").Return(redis.NewStringResult("invalid", nil)).Once()
+		p := &Priority{redis: client, ctx: ctx, redisKey: "test"}
+		_, err := p.getCurrentPriority()
 		assert.Error(t, err)
+		client.AssertExpectations(t)
 	})
 }

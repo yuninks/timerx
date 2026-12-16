@@ -1,0 +1,43 @@
+2026-12-16T19:04:41+08:00 single-1
+2026/12/16 19:04:50 global lock failed: context canceled, key: timer:{bench-9bb8b818-ae78-4688-8254-b747372ba2a6}:leader_lock_once, value: 01a27e86-c408-7e41-9317-c2d202a0f68c
+2026-12-16T19:04:50+08:00 dual-1
+2026/12/16 19:04:50 global lock failed: redis: nil, key: timer:{bench-80c8a9bc-6301-4f06-843b-d13d1a2f3665}:leader_lock_once, value: 01a27e86-c415-7b89-b1fa-60a42a90598d
+2026/12/16 19:04:55 global lock failed: redis: nil, key: timer:{bench-80c8a9bc-6301-4f06-843b-d13d1a2f3665}:leader_lock_once, value: 01a27e86-d7a1-7358-9072-344702c24a65
+2026/12/16 19:04:58 global unlock may have failed: <nil>, key: timer:{bench-80c8a9bc-6301-4f06-843b-d13d1a2f3665}:leader_lock_once, value: 01a27e86-c415-7bdd-9446-57e1e2513f4c
+2026-12-16T19:04:58+08:00 slot-1
+2026/12/16 19:05:07 global unlock may have failed: <nil>, key: timer:{bench-71fca799-3220-438a-86e5-50a82eb7cbeb}:leader_lock_once, value: 01a27e86-e0b7-7542-a102-6c9d41d0f3a6
+2026/12/16 19:05:07 global lock failed: context canceled, key: timer:{bench-71fca799-3220-438a-86e5-50a82eb7cbeb}:leader_lock_once, value: 01a27e87-063f-7da2-b887-68c02ce63839
+2026-12-16T19:05:07+08:00 shards-1
+2026/12/16 19:05:14 global lock failed: context canceled, key: timer:{bench-e2ced0c3-12eb-46fa-86ed-cd05231523a0:shard:3:1}:leader_lock_once, value: 01a27e87-2150-7a5d-9aac-2ba5100392e3
+2026-12-16T19:05:14+08:00 periodic-1
+2026-12-16T19:05:23+08:00 paced-1
+2026/12/16 19:05:39 global unlock may have failed: <nil>, key: timer:{bench-4d70e3f8-3865-4997-9faa-e8418adec290}:leader_lock_once, value: 01a27e87-4499-7953-9005-4ea8c25c7d9d
+2026-12-16T19:05:39+08:00 fasttick-1
+2026-12-16T19:05:55+08:00 limited-1
+2026/12/16 19:06:12 global unlock may have failed: <nil>, key: timer:{bench-f01ee2ee-ddc7-44c6-a494-f0aeec514607}:leader_lock_once, value: 01a27e87-beac-7e79-8914-2e61ae13fea4
+2026/12/16 19:06:12 global lock failed: context canceled, key: timer:{bench-f01ee2ee-ddc7-44c6-a494-f0aeec514607}:leader_lock_once, value: 01a27e88-01d0-75e9-babb-5216ce09814e
+2026-12-16T19:06:12+08:00 single-2
+2026/12/16 19:06:22 global lock failed: context canceled, key: timer:{bench-8327673f-9aa1-4527-a600-043a3fc777d0}:leader_lock_once, value: 01a27e88-283e-7af8-b862-31fdb814371f
+2026-12-16T19:06:22+08:00 dual-2
+2026/12/16 19:06:22 global lock failed: redis: nil, key: timer:{bench-cefcf7df-a418-4a3e-bf2b-ba20b25a6d78}:leader_lock_once, value: 01a27e88-2849-7880-9bd4-1150866b0f59
+2026/12/16 19:06:27 global lock failed: redis: nil, key: timer:{bench-cefcf7df-a418-4a3e-bf2b-ba20b25a6d78}:leader_lock_once, value: 01a27e88-3bd4-73e0-9cf7-f770188cd604
+2026/12/16 19:06:30 global lock failed: context canceled, key: timer:{bench-cefcf7df-a418-4a3e-bf2b-ba20b25a6d78}:leader_lock_once, value: 01a27e88-486c-7ce0-bd4d-701517a0083e
+2026-12-16T19:06:30+08:00 slot-2
+2026/12/16 19:06:40 global unlock may have failed: <nil>, key: timer:{bench-da7080bc-9c97-472e-b966-7d6aaa11e8b8}:leader_lock_once, value: 01a27e88-487c-7560-be3d-8d8c1c098ed9
+2026/12/16 19:06:40 global lock failed: context canceled, key: timer:{bench-da7080bc-9c97-472e-b966-7d6aaa11e8b8}:leader_lock_once, value: 01a27e88-6f30-7e7d-a32b-3197465efe26
+2026-12-16T19:06:40+08:00 shards-2
+2026/12/16 19:06:47 global unlock may have failed: <nil>, key: timer:{bench-0336bcfc-b5d2-4588-bd7f-58798896607f:shard:3:0}:leader_lock_once, value: 01a27e88-6f3d-7479-b074-72c5c5a37df9
+2026/12/16 19:06:47 global lock failed: context canceled, key: timer:{bench-0336bcfc-b5d2-4588-bd7f-58798896607f:shard:3:0}:leader_lock_once, value: 01a27e88-8caa-7689-ab25-307bcb1cc968
+2026/12/16 19:06:47 global lock failed: context canceled, key: timer:{bench-0336bcfc-b5d2-4588-bd7f-58798896607f:shard:3:2}:leader_lock_once, value: 01a27e88-8cab-744f-b0ca-899c2a62573c
+2026-12-16T19:06:47+08:00 periodic-2
+2026/12/16 19:06:56 global unlock may have failed: <nil>, key: timer:{bench-badcdd75-489b-48ff-903b-0103d3c1720a}:leader_lock_cluster, value: 01a27e88-8cbe-7508-ab14-8252e1bcfd09
+2026-12-16T19:06:56+08:00 paced-2
+2026/12/16 19:07:12 global lock failed: context canceled, key: timer:{bench-2a985d97-6912-4a5a-b7f2-e0d02b2a9618}:leader_lock_once, value: 01a27e88-ebea-77ad-9c9d-a189eef9321f
+2026-12-16T19:07:12+08:00 fasttick-2
+2026/12/16 19:07:28 global unlock may have failed: <nil>, key: timer:{bench-dbb06675-4d49-47c7-8814-99a256ef6532}:leader_lock_once, value: 01a27e88-ebfb-781a-8425-caee9b0e5632
+2026-12-16T19:07:28+08:00 limited-2
+2026/12/16 19:07:45 global unlock may have failed: <nil>, key: timer:{bench-d63ef00f-887d-4823-81a8-afdc6311103f}:leader_lock_once, value: 01a27e89-29f4-71d0-a92b-18a6c94cb1f1
+2026/12/16 19:08:36 global unlock may have failed: <nil>, key: timer:{bench-ccb969eb-3992-40e8-9e11-3d98f13d2b74}:leader_lock_once, value: 01a27e89-72a2-7168-9928-7fa7554cf589
+2026/12/16 19:08:36 global lock failed: context canceled, key: timer:{bench-ccb969eb-3992-40e8-9e11-3d98f13d2b74}:leader_lock_once, value: 01a27e8a-359f-78f1-b7d5-ac1aed73be4d
+2026/12/16 19:09:45 global unlock may have failed: <nil>, key: timer:{bench-b183ab09-d0e4-42ef-8f86-01715195c7f6}:leader_lock_once, value: 01a27e8a-35aa-7c82-ba80-5231192640f8
+2026/12/16 19:09:45 global lock failed: context canceled, key: timer:{bench-b183ab09-d0e4-42ef-8f86-01715195c7f6}:leader_lock_once, value: 01a27e8b-40f8-79c1-811a-3785a36ab45c

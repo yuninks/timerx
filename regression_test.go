@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/yuninks/timerx/leader"
 )
 
 // 回归测试：依赖本地 Redis（localhost:6379 密码 123456）
@@ -353,6 +354,14 @@ func TestRegression_TaskQueue(t *testing.T) {
 		return newTaskQueue(client, silentLogger{}, "timer:{reg_queue}:list", "timer:{reg_queue}:instances", "timer:{reg_queue}:processing:", instanceId)
 	}
 	a, b := newQueue("a"), newQueue("b")
+	le, err := leader.InitLeader(ctx, client, "reg_queue", leader.WithLogger(silentLogger{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer le.Close()
+	waitFor(t, 3*time.Second, le.IsLeader, "queue leader")
+	b.leader = le
+	var deliveries []delivery
 
 	if a.ready() {
 		t.Error("queue should not be ready before heartbeat")
@@ -378,7 +387,8 @@ func TestRegression_TaskQueue(t *testing.T) {
 	client.LPush(ctx, a.listKey, "t3")
 	for _, want := range []string{"t1", "t2", "t3"} {
 		got, err := a.pop(ctx)
-		if err != nil || got != want {
+		deliveries = append(deliveries, got)
+		if err != nil || got.task != want {
 			t.Fatalf("pop got %q err:%v, want %q", got, err, want)
 		}
 	}
@@ -387,8 +397,8 @@ func TestRegression_TaskQueue(t *testing.T) {
 	}
 
 	// ack 移除，nack 放回
-	a.ack(ctx, "t1")
-	a.nack(ctx, "t2")
+	a.finish(ctx, deliveries[0], false)
+	a.finish(ctx, deliveries[1], true)
 	if processingLen(a) != 1 || listLen() != 1 {
 		t.Errorf("processing=%d list=%d, want 1/1", processingLen(a), listLen())
 	}
@@ -416,14 +426,9 @@ func TestRegression_TaskQueue(t *testing.T) {
 	}
 
 	// 没有任务在执行时，遗留的任务放回
-	client.LPush(ctx, b.processingKey, "left1")
+	client.LPush(ctx, b.processingKey+":incoming", "left1")
 	b.reconcile(ctx)
-	if processingLen(b) != 1 {
-		t.Errorf("reconcile should wait for %d idle rounds", queueReconcileRounds)
-	}
-	b.idleRounds = queueReconcileRounds
-	b.reconcile(ctx)
-	if processingLen(b) != 0 || listLen() != 3 {
+	if client.LLen(ctx, b.processingKey+":incoming").Val() != 0 || processingLen(b) != 0 || listLen() != 3 {
 		t.Errorf("reconcile requeue: processing=%d list=%d, want 0/3", processingLen(b), listLen())
 	}
 }
@@ -650,7 +655,7 @@ func TestRegression_OnceRetrySaveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 第1次执行后重试保存失败 -> 重新执行 -> 重试 -> 完成
+	// 首次重试保存失败时先重试收尾脚本，不重复调用业务。
 	waitFor(t, 8*time.Second, func() bool { return atomic.LoadInt32(&runs) == 3 }, "task lost after retry save failure")
 	if hook.remain.Load() != 0 {
 		t.Errorf("retry save failure was not injected")

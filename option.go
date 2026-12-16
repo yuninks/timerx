@@ -8,17 +8,20 @@ import (
 )
 
 type Options struct {
-	logger          logger.Logger
-	location        *time.Location
-	timeout         time.Duration // 任务最长执行时间
-	priorityType    priorityType  // 策略类型 0.不使用 1.优先级 2.版本
-	priorityVal     int64         // 策略优先级
-	priorityVersion string        // 策略版本的集
-	batchSize       int
-	maxRunCount     int          // 单个任务最大运行次数 0代表不限
-	maxWorkers      int          // 最大工作协程数
-	cronParser      *cron.Parser // cron表达式解析器
-	allowNilFunc    bool         // 允许注册nil函数
+	shards              int
+	panicRetry          bool
+	interval, lockLimit time.Duration
+	logger              logger.Logger
+	location            *time.Location
+	timeout             time.Duration // 任务最长执行时间
+	priorityType        priorityType  // 策略类型 0.不使用 1.优先级 2.版本
+	priorityVal         int64         // 策略优先级
+	priorityVersion     string        // 策略版本的集
+	batchSize           int
+	maxRunCount         int          // 单个任务最大运行次数 0代表不限
+	maxWorkers          int          // 最大工作协程数
+	cronParser          *cron.Parser // cron表达式解析器
+	allowNilFunc        bool         // 允许注册nil函数
 }
 
 type priorityType int8
@@ -35,6 +38,9 @@ func defaultOptions() Options {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 	return Options{
+		shards:       1,
+		interval:     200 * time.Millisecond,
+		lockLimit:    24 * time.Hour,
 		logger:       logger.NewLogger(),
 		location:     time.Local,
 		timeout:      time.Hour, //
@@ -83,7 +89,7 @@ func WithLocation(zone *time.Location) Option {
 }
 
 // 允许注册nil回调函数
-func WithAllowNilFunc(allow bool) Option { 
+func WithAllowNilFunc(allow bool) Option {
 	return func(o *Options) {
 		o.allowNilFunc = allow
 	}
@@ -190,3 +196,15 @@ func WithCronParserDescriptor() Option {
 		o.cronParser = &parser
 	}
 }
+
+// WithShards partitions distributed tasks across independent Redis hash tags.
+func WithShards(n int) Option { return func(o *Options) { o.shards = n } }
+
+// WithPanicRetry opts Once into retrying panics. Default is dead-letter only.
+func WithPanicRetry(enabled bool) Option { return func(o *Options) { o.panicRetry = enabled } }
+
+// WithScheduleInterval controls distributed scheduler ticks (minimum 1ms).
+func WithScheduleInterval(d time.Duration) Option { return func(o *Options) { o.interval = d } }
+
+// WithLockLimit caps renewal even for callbacks that ignore cancellation.
+func WithLockLimit(d time.Duration) Option { return func(o *Options) { o.lockLimit = d } }

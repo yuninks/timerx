@@ -18,6 +18,23 @@ func GetNextTime(t time.Time, job JobData) (*time.Time, error) {
 		return nil, err
 	}
 
+	// Calculate calendar occurrences in civil time before resolving the
+	// location. Skip nonexistent DST wall times instead of moving them earlier.
+	if job.JobType != JobTypeCron && job.JobType != JobTypeInterval && t.Location() != time.UTC {
+		wall := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		for i := 0; i < 1500; i++ {
+			next, err := GetNextTime(wall, job)
+			if err != nil {
+				return nil, err
+			}
+			local := time.Date(next.Year(), next.Month(), next.Day(), next.Hour(), next.Minute(), next.Second(), 0, t.Location())
+			if local.After(t) && local.Year() == next.Year() && local.YearDay() == next.YearDay() && local.Hour() == next.Hour() && local.Minute() == next.Minute() && local.Second() == next.Second() {
+				return &local, nil
+			}
+			wall = *next
+		}
+		return nil, ErrExecuteTime
+	}
 	var next *time.Time
 	var err error
 
@@ -44,6 +61,9 @@ func GetNextTime(t time.Time, job JobData) (*time.Time, error) {
 		return nil, err
 	}
 
+	if next.IsZero() || !next.After(t) {
+		return nil, ErrExecuteTime
+	}
 	return next, nil
 }
 
@@ -84,10 +104,7 @@ func validateJobData(job JobData) error {
 		if job.CronSchedule == nil {
 			return ErrCronParser
 		}
-		_, err := calculateNextCronTime(time.Now(), job)
-		if err != nil {
-			return err
-		}
+
 	}
 
 	if job.Hour < 0 || job.Hour > 23 {
@@ -113,17 +130,18 @@ func calculateNextInterval(t time.Time, job JobData) (*time.Time, error) {
 		return nil, ErrIntervalTime
 	}
 	// 计算从基准时间到当前时间经过了多少个间隔
-	elapsed := t.Sub(job.BaseTime)
-	intervals := elapsed / job.IntervalTime
-
-	// 计算下一个执行时间
-	next := job.BaseTime.Add((intervals + 1) * job.IntervalTime)
-
-	// 确保下次执行时间不早于当前时间
-	if next.Before(t) || next.Equal(t) {
-		next = next.Add(job.IntervalTime)
+	if t.Before(job.BaseTime) {
+		base := job.BaseTime
+		return &base, nil
 	}
-
+	elapsed := t.Sub(job.BaseTime)
+	if !job.BaseTime.Add(elapsed).Equal(t) {
+		return nil, ErrIntervalTime
+	}
+	next := t.Add(job.IntervalTime - elapsed%job.IntervalTime)
+	if next.Year() > 9999 {
+		return nil, ErrIntervalTime
+	}
 	return &next, nil
 }
 
@@ -238,6 +256,9 @@ func calculateNextCronTime(t time.Time, job JobData) (*time.Time, error) {
 	}
 
 	next := job.CronSchedule.Next(t)
+	if next.IsZero() || !next.After(t) {
+		return nil, ErrCronExpression
+	}
 	return &next, nil
 }
 
@@ -250,5 +271,3 @@ func GetCronSche(CronExpression string, cronParser *cron.Parser) (cron.Schedule,
 	}
 	return cronParser.Parse(CronExpression)
 }
-
-

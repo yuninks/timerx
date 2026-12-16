@@ -28,6 +28,7 @@ type Leader struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	token            string
 	isLeader         bool            // 是否是领导
 	leaderLock       sync.RWMutex    // 领导锁
 	leaderUniLockKey string          // 领导唯一锁
@@ -126,6 +127,7 @@ func (l *Leader) getLeaderLock() error {
 			l.logger.Errorf(l.ctx, "getLeaderLock lock.Lock err:%+v", err)
 		}
 		l.leaderLock.Lock()
+		l.token = ""
 		l.isLeader = false
 		l.leaderLock.Unlock()
 		return nil
@@ -134,6 +136,7 @@ func (l *Leader) getLeaderLock() error {
 
 	// 加锁成功
 	l.leaderLock.Lock()
+	l.token = lock.GetValue()
 	l.isLeader = true
 	l.leaderLock.Unlock()
 
@@ -168,6 +171,7 @@ func (l *Leader) getLeaderLock() error {
 
 	// 锁已过期，重置leader状态
 	l.leaderLock.Lock()
+	l.token = ""
 	l.isLeader = false
 	l.leaderLock.Unlock()
 
@@ -215,4 +219,11 @@ func (c *Leader) IsLeader() bool {
 	c.leaderLock.RLock()
 	defer c.leaderLock.RUnlock()
 	return c.isLeader
+}
+
+// Lease returns the Redis lock key and current term for atomic ownership checks.
+func (l *Leader) Lease() (string, string) {
+	l.leaderLock.RLock()
+	defer l.leaderLock.RUnlock()
+	return l.leaderUniLockKey, l.token
 }

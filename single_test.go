@@ -112,30 +112,29 @@ func TestSingleTimer_Deduplication(t *testing.T) {
 	timer := timerx.InitSingle(ctx, timerx.WithLogger(mockLogger))
 	defer timer.Stop()
 
-	var executionCount int32
-	taskFunc := func(ctx context.Context, data interface{}) error {
-		atomic.AddInt32(&executionCount, 1)
-		time.Sleep(100 * time.Millisecond) // 模拟耗时任务
+	// Keep the first callback running until another tick actually attempts it.
+	release := make(chan struct{})
+	defer close(release)
+	var calls atomic.Int32
+	_, err := timer.EverySpace(ctx, "dedup-test", 50*time.Millisecond, func(context.Context, any) error {
+		calls.Add(1)
+		<-release
 		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// 添加短间隔任务
-	_, err := timer.EverySpace(ctx, "dedup-test", 50*time.Millisecond, taskFunc, nil)
-	assert.NoError(t, err)
-
-	// 等待一段时间，检查去重是否生效
-	time.Sleep(250 * time.Millisecond)
-
-	// 应该只有1次执行（因为任务执行需要100ms，50ms的间隔会被去重）
-	assert.Equal(t, int32(1), atomic.LoadInt32(&executionCount))
-
-	// t.Logf("warn: %+v", mockLogger.Warns)
-	// t.Logf("info: %+v", mockLogger.Infos)
-	fmt.Println("info:", mockLogger.Infos)
-	fmt.Println("warn:", mockLogger.Warns)
-
-	// 检查是否有去重日志
-	assert.Contains(t, mockLogger.Infos, "timer: 任务正在执行中，跳过本次 dedup-test")
+	assert.Eventually(t, func() bool {
+		mockLogger.mu.Lock()
+		defer mockLogger.mu.Unlock()
+		for _, msg := range mockLogger.Infos {
+			if msg == "timer: 任务正在执行中，跳过本次 dedup-test" {
+				return true
+			}
+		}
+		return false
+	}, 3*time.Second, 10*time.Millisecond)
+	assert.Equal(t, int32(1), calls.Load())
 }
 
 // 测试并发安全
