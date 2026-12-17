@@ -13,31 +13,12 @@ import (
 )
 
 func main() {
-	// m := make(map[string]time.Time)
-	// m["sss"] = time.Now()
-
-	// b, _ := json.Marshal(m)
-
-	// fmt.Println(string(b))
-
-	// mm := make(map[string]time.Time)
-	// json.Unmarshal(b, &mm)
-
-	// fmt.Println(mm)
-
-	// re()
-	// d()
-	// cluster()
 	once()
-	// single()
-	// prioritys()
 
 	select {}
-
 }
 
 func single() error {
-
 	ctx := context.Background()
 
 	ops := []timerx.Option{
@@ -52,7 +33,6 @@ func single() error {
 }
 
 func prioritys() {
-
 	client := getRedis()
 	ctx := context.Background()
 	pro, _ := priority.InitPriority(ctx, client, "test", 10)
@@ -62,7 +42,6 @@ func prioritys() {
 		fmt.Println("isLatest", b)
 		time.Sleep(time.Millisecond * 100)
 	}
-
 }
 
 func once() {
@@ -87,7 +66,6 @@ func once() {
 	d := OnceData{
 		Num: 3,
 	}
-	// dy, _ := json.Marshal(d)
 
 	err = one.Create(ctx, "test", "test3", 1*time.Second, d)
 	if err != nil {
@@ -114,22 +92,6 @@ func once() {
 	}
 
 	one.CreateByList(ctx, "test", "CreateByTime", ts, d)
-
-	// d = OnceData{
-	// 	Num: 4,
-	// }
-	// dd := 123
-	// dy, _ = json.Marshal(d)
-	// err = one.Save("test", "test4", 2*time.Second, dd)
-	// if err != nil {
-	// 	fmt.Println(err)
-	// }
-
-	// err = one.Save("test", "test5", 5*time.Second, dd)
-	// if err != nil {
-	// 	fmt.Println(err)
-	// }
-
 }
 
 type OnceData struct {
@@ -138,7 +100,7 @@ type OnceData struct {
 
 type OnceWorker struct{}
 
-func (l OnceWorker) Worker(ctx context.Context, taskType timerx.OnceTaskType, taskId string, attachData interface{}) *timerx.OnceWorkerResp {
+func (l OnceWorker) Worker(ctx context.Context, taskType timerx.OnceTaskType, taskID string, attachData any) *timerx.OnceWorkerResp {
 	// 追加写入文件
 	file, err := os.OpenFile("./test3.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
@@ -146,26 +108,11 @@ func (l OnceWorker) Worker(ctx context.Context, taskType timerx.OnceTaskType, ta
 	}
 	defer file.Close()
 
-	file.WriteString(fmt.Sprintf("taskType:%s taskId:%s 执行时间:%s\n", taskType, taskId, time.Now().Format("2006-01-02 15:04:05")))
+	file.WriteString(fmt.Sprintf("taskType:%s taskId:%s 执行时间:%s\n", taskType, taskID, time.Now().Format("2006-01-02 15:04:05")))
 
-	fmt.Println(taskType, ":", taskId, "执行时间:", time.Now().Format("2006-01-02 15:04:05"))
-	// fmt.Println(taskType, taskId)
+	fmt.Println(taskType, ":", taskID, "执行时间:", time.Now().Format("2006-01-02 15:04:05"))
 
 	// fmt.Printf("原来的参数：%+v %T\n", attachData, attachData)
-
-	// v, ok := attachData.(int64)
-	// fmt.Println("vvvvvvv", v, ok)
-	// fmt.Printf()
-
-	// d := OnceData{}
-
-	// json.Unmarshal(ab, &d)
-
-	// d.Num++
-
-	// fmt.Println(d)
-
-	// dy, _ := json.Marshal(d)
 
 	return &timerx.OnceWorkerResp{
 		Retry:      true,
@@ -177,9 +124,6 @@ func (l OnceWorker) Worker(ctx context.Context, taskType timerx.OnceTaskType, ta
 func cluster() {
 	client := getRedis()
 	ctx := context.Background()
-
-	// log := loggerx.NewLogger(ctx,loggerx.SetToConsole(),loggerx.SetEscapeHTML(false))
-	// _ = log
 
 	cluster, _ := timerx.InitCluster(ctx, client, "test2", timerx.WithPriority(104))
 	err := cluster.EverySpace(ctx, "test_space1", 1*time.Second, callback, "这是秒任务1")
@@ -223,32 +167,14 @@ func cluster() {
 }
 
 func worker() {
-	// client := getRedis()
-	// w := timerx.InitOnce(context.Background(), client, "test", &OnceWorker{})
-	// w.Save("test", "test", 1*time.Second, map[string]interface{}{
-	// 	"test": "test",
-	// })
-	// w.Save("test2", "test", 1*time.Second, map[string]interface{}{
-	// 	"test": "test",
-	// })
-	// w.Save("test3", "test", 1*time.Second, map[string]interface{}{
-	// 	"test": "test",
-	// })
-	// w.Save("test4", "test", 1*time.Second, map[string]interface{}{
-	// 	"test": "test",
-	// })
-	// w.Save("test5", "test", 1*time.Second, map[string]interface{}{
-	// 	"test": "test",
-	// })
-
 	select {}
 }
 
 func getRedis() *redis.Client {
 	client := redis.NewClient(&redis.Options{
 		Addr:     "127.0.0.1" + ":" + "6379",
-		Password: "123456", // no password set
-		DB:       0,        // use default DB
+		Password: "123456",
+		DB:       0,
 	})
 	if client == nil {
 		panic("redis init error")
@@ -257,7 +183,6 @@ func getRedis() *redis.Client {
 }
 
 func re() {
-
 	client := getRedis()
 
 	ctx := context.Background()
@@ -272,11 +197,8 @@ func re() {
 	select {}
 }
 
-func callback(ctx context.Context, data interface{}) error {
-
+func callback(ctx context.Context, data any) error {
 	fmt.Println("-执行时间:", data, time.Now().Format("2006-01-02 15:04:05"))
-	// fmt.Println(data)
-	// time.Sleep(time.Second * 5)
 
 	// 追加到文件
 	file, err := os.OpenFile("./test.txt", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
@@ -295,11 +217,10 @@ func callback(ctx context.Context, data interface{}) error {
 }
 
 func d() {
-
 	client := redis.NewClient(&redis.Options{
 		Addr:     "127.0.0.1" + ":" + "6379",
-		Password: "", // no password set
-		DB:       0,  // use default DB
+		Password: "",
+		DB:       0,
 	})
 	if client == nil {
 		fmt.Println("redis init error")
@@ -326,5 +247,4 @@ func d() {
 		l, e := client.RPop(context.Background(), "lockx:push").Result()
 		fmt.Println(l, e)
 	}
-
 }

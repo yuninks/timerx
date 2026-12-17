@@ -13,11 +13,10 @@ type Options struct {
 	expireTime     time.Duration // 有效时间
 	logger         logger.Logger // 日志
 	source         string        // 来源服务
-	instanceId     string        // 实例ID
+	instanceID     string        // 实例ID
 }
 
 func defaultOptions() Options {
-
 	u, err := uuid.NewV7()
 	if err != nil {
 		u = uuid.New()
@@ -28,7 +27,7 @@ func defaultOptions() Options {
 		updateInterval: time.Second * 4,
 		expireTime:     time.Second * 8,
 		logger:         logger.NewLogger(),
-		instanceId:     u.String(),
+		instanceID:     u.String(),
 	}
 }
 
@@ -63,9 +62,9 @@ func WithUpdateInterval(d time.Duration) Option {
 	}
 }
 
-func WithInstanceId(instanceId string) Option {
+func WithInstanceId(instanceID string) Option {
 	return func(o *Options) {
-		o.instanceId = instanceId
+		o.instanceID = instanceID
 	}
 }
 

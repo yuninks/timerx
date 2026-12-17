@@ -4,16 +4,14 @@ import (
 	"errors"
 	"strconv"
 	"time"
+
+	"github.com/yuninks/timerx/internal/scripts"
 )
 
-const checkLeader = `
-if redis.call('GET',KEYS[1])~=ARGV[1] then return redis.error_reply('stale leader') end
-`
-
-// Drain bursts without monopolizing Redis or delaying shutdown indefinitely.
+// 限制每轮转移批次，避免积压时长时间占用 Redis。
 const maxBatches = 32
 
-func (o *Once) batchGetTasks() {
+func (o *onceShard) batchGetTasks() {
 	key, token := o.leader.Lease()
 	if token == "" {
 		return
@@ -21,17 +19,11 @@ func (o *Once) batchGetTasks() {
 	deadline := time.Now().Add(o.interval)
 	for i := 0; i < maxBatches; i++ {
 		select {
-		case <-o.queue.drain:
+		case <-o.queue.Draining():
 			return
 		default:
 		}
-		n, err := o.redis.Eval(o.ctx, checkLeader+redisNow+`
- local tasks=redis.call('ZRANGEBYSCORE',KEYS[2],'-inf',now,'LIMIT',0,ARGV[2])
- for _,task in ipairs(tasks) do
- redis.call('LPUSH',KEYS[3],task)
- redis.call('ZREM',KEYS[2],task)
- end
- return #tasks`, []string{key, o.zsetKey, o.listKey}, token, o.batchSize).Int()
+		n, err := o.redis.Eval(o.ctx, scripts.Dispatch(), []string{key, o.Keys.Schedule, o.Keys.Ready}, token, o.batchSize).Int()
 		if err != nil {
 			o.logger.Errorf(o.ctx, "batch dispatch: %v", err)
 			return
@@ -42,23 +34,15 @@ func (o *Once) batchGetTasks() {
 	}
 }
 
-// Only newly registered tasks and a new leader term require seeding.
-// Never overwrite an earlier pending occurrence (including overdue work).
-func (c *Cluster) seed(keys []string, token string, now time.Time) error {
+// 仅在注册新任务或选主换届时补写计划，保留更早的待执行时间。
+func (c *clusterShard) seed(keys []string, token string, now time.Time) error {
 	var err error
 	args := []any{token}
 	flush := func() bool {
 		if len(args) == 1 {
 			return true
 		}
-		err = c.redis.Eval(c.ctx, checkLeader+`
- for i=2,#ARGV,2 do
- local score=redis.call('ZSCORE',KEYS[2],ARGV[i])
- if not score or tonumber(score)>tonumber(ARGV[i+1]) then
- redis.call('ZADD',KEYS[2],ARGV[i+1],ARGV[i])
- end
- end
- return 1`, keys, args...).Err()
+		err = c.redis.Eval(c.ctx, scripts.Seed(), keys, args...).Err()
 		if err != nil {
 			return false
 		}
@@ -69,7 +53,7 @@ func (c *Cluster) seed(keys []string, token string, now time.Time) error {
 		return true
 	}
 	c.pending.Range(func(k, v any) bool {
-		next, e := GetNextTime(now, *v.(timerStr).JobData)
+		next, e := GetNextTime(now, *v.(registeredTask).JobData)
 		if e != nil {
 			c.logger.Errorf(c.ctx, "schedule %v: %v", k, e)
 			return true
@@ -83,21 +67,17 @@ func (c *Cluster) seed(keys []string, token string, now time.Time) error {
 	return err
 }
 
-func (c *Cluster) schedule(key, token string) error {
-	keys := []string{key, c.zsetKey, c.listKey}
+func (c *clusterShard) schedule(key, token string) error {
+	keys := []string{key, c.Keys.Schedule, c.Keys.Ready}
 	deadline := time.Now().Add(c.interval)
 	for i := 0; i < maxBatches; i++ {
 		select {
-		case <-c.queue.drain:
+		case <-c.queue.Draining():
 			return nil
 		default:
 		}
-		// Read time and due scores in one round trip. Recheck both the term and
-		// original score at commit, so an ambiguous retry cannot enqueue twice.
-		rows, err := c.redis.Eval(c.ctx, checkLeader+redisNow+`
- local items=redis.call('ZRANGEBYSCORE',KEYS[2],'-inf',now,'WITHSCORES','LIMIT',0,ARGV[2])
- table.insert(items,1,tostring(now))
- return items`, keys, token, c.batchSize).StringSlice()
+		// 提交时重新核对任期和原分数，避免请求重放时重复投递。
+		rows, err := c.redis.Eval(c.ctx, scripts.Due(), keys, token, c.batchSize).StringSlice()
 		if err != nil {
 			return err
 		}
@@ -121,8 +101,8 @@ func (c *Cluster) schedule(key, token string) error {
 		for j := 1; j < len(rows); j += 2 {
 			id := rows[j]
 			var next int64
-			if v, ok := c.workerList.Load(id); ok {
-				t, e := GetNextTime(now, *v.(timerStr).JobData)
+			if v, ok := c.registry.Load(id); ok {
+				t, e := GetNextTime(now, *v.(registeredTask).JobData)
 				if e != nil {
 					c.logger.Errorf(c.ctx, "next %s: %v", id, e)
 				} else {
@@ -131,16 +111,7 @@ func (c *Cluster) schedule(key, token string) error {
 			}
 			args = append(args, id, rows[j+1], next)
 		}
-		err = c.redis.Eval(c.ctx, checkLeader+`
- for i=2,#ARGV,3 do
- local id=ARGV[i]
- if redis.call('ZSCORE',KEYS[2],id)==ARGV[i+1] then
- redis.call('LPUSH',KEYS[3],id)
- if ARGV[i+2]=='0' then redis.call('ZREM',KEYS[2],id)
- else redis.call('ZADD',KEYS[2],ARGV[i+2],id) end
- end
- end
- return 1`, keys, args...).Err()
+		err = c.redis.Eval(c.ctx, scripts.Advance(), keys, args...).Err()
 		if err != nil {
 			return err
 		}
@@ -149,4 +120,47 @@ func (c *Cluster) schedule(key, token string) error {
 		}
 	}
 	return nil
+}
+
+func (c *clusterShard) scheduleTasks() {
+	ticker := time.NewTicker(c.interval)
+	defer ticker.Stop()
+	var term string
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.queue.Draining():
+			return
+		case <-ticker.C:
+			key, token := c.leader.Lease()
+			if token == "" || !c.eligible() {
+				continue
+			}
+			if term != token {
+				c.registry.Range(func(k, v any) bool { c.pending.Store(k, v); return true })
+				term = token
+			}
+			if err := c.schedule(key, token); err != nil {
+				c.logger.Errorf(c.ctx, "schedule: %v", err)
+			}
+		}
+	}
+}
+
+func (o *onceShard) scheduleTasks() {
+	ticker := time.NewTicker(o.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-o.ctx.Done():
+			return
+		case <-o.queue.Draining():
+			return
+		case <-ticker.C:
+			if o.eligible() && o.leader.IsLeader() {
+				o.batchGetTasks()
+			}
+		}
+	}
 }

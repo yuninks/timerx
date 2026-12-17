@@ -14,7 +14,6 @@ import (
 var save_path string = "./single.log"
 
 func main() {
-
 	ctx := context.Background()
 
 	ops := []timerx.Option{}
@@ -30,10 +29,8 @@ func main() {
 	cron(ctx, clu)
 
 	select {}
-
 }
 
-// space
 func space(ctx context.Context, clu *timerx.Single) {
 	// 每秒执行一次
 	_, err := clu.EverySpace(ctx, "space_test_second_1", 1*time.Second, callback, "space 这是秒任务")
@@ -71,14 +68,11 @@ func space(ctx context.Context, clu *timerx.Single) {
 	_, err = clu.EverySpace(ctx, "space_test_week_1", 7*24*time.Hour, callback, "space 这是周任务")
 	fmt.Println(err)
 
-
 	// 每月执行一次
 	_, err = clu.EverySpace(ctx, "space_test_month_1", 30*24*time.Hour, callback, "space 这是月任务")
 	fmt.Println(err)
-
 }
 
-// minute
 func minute(ctx context.Context, clu *timerx.Single) {
 	// 每分钟0s执行一次
 	_, err := clu.EveryMinute(ctx, "minute_test_min1", 0, callback, "minute 这是分钟任务0")
@@ -106,7 +100,6 @@ func minute(ctx context.Context, clu *timerx.Single) {
 	fmt.Println(err)
 }
 
-// Hour
 func hour(ctx context.Context, clu *timerx.Single) {
 	// 每小时的第0分钟15s执行一次
 	_, err := clu.EveryHour(ctx, "hour_test_hour1", 0, 15, callback, "hour 这是小时任务1")
@@ -125,7 +118,6 @@ func hour(ctx context.Context, clu *timerx.Single) {
 	fmt.Println(err)
 }
 
-// Day
 func day(ctx context.Context, clu *timerx.Single) {
 	// 每天的00:00:00执行一次
 	_, err := clu.EveryDay(ctx, "day_test_day1", 0, 0, 0, callback, "day 这是天任务1")
@@ -165,7 +157,6 @@ func day(ctx context.Context, clu *timerx.Single) {
 	fmt.Println(err)
 }
 
-// Week
 func week(ctx context.Context, clu *timerx.Single) {
 	// 每周一 10:00:00 执行
 	_, err := clu.EveryWeek(ctx, "week_test_week1", 1, 10, 0, 0, callback, "week 这是周任务1")
@@ -190,7 +181,6 @@ func week(ctx context.Context, clu *timerx.Single) {
 	fmt.Println(err)
 }
 
-// Month
 func month(ctx context.Context, clu *timerx.Single) {
 	// 每月的第1号 10:00:00 执行
 	_, err := clu.EveryMonth(ctx, "month_test_month1", 1, 10, 0, 0, callback, "month 这是月任务1")
@@ -222,7 +212,6 @@ func month(ctx context.Context, clu *timerx.Single) {
 	// 每月的第31号 10:00:00 执行
 	_, err = clu.EveryMonth(ctx, "month_test_month31", 31, 10, 0, 0, callback, "month 这是月任务31")
 	fmt.Println(err)
-
 }
 
 func cron(ctx context.Context, clu *timerx.Single) {
@@ -253,14 +242,13 @@ func cron(ctx context.Context, clu *timerx.Single) {
 	// 符号表达式 每分钟执行一次
 	_, err = clu.Cron(ctx, "cron_test_cron9", "@minutely", callback, "cron 这是cron任务9", timerx.WithCronParserDescriptor())
 	fmt.Println(err)
-
 }
 
 func getRedis() *redis.Client {
 	client := redis.NewClient(&redis.Options{
 		Addr:     "127.0.0.1" + ":" + "6379",
-		Password: "123456", // no password set
-		DB:       0,        // use default DB
+		Password: "123456",
+		DB:       0,
 	})
 	if client == nil {
 		panic("redis init error")
@@ -269,7 +257,6 @@ func getRedis() *redis.Client {
 }
 
 func callback(ctx context.Context, extendData any) error {
-
 	fmt.Println("任务执行了", extendData, "时间:", time.Now().Format("2006-01-02 15:04:05"))
 
 	// 解析文件路径，每天一个文件

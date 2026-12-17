@@ -1,4 +1,4 @@
-"""Build an SVG comparing actual completed IDs and backlog samples, stdlib only."""
+"""仅使用标准库绘制已完成任务数和队列积压曲线。"""
 import json
 from pathlib import Path
 import sys

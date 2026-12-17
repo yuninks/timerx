@@ -1,4 +1,4 @@
-package timerx
+package schedule
 
 import (
 	"errors"
@@ -13,80 +13,77 @@ func TestGetNextTime(t *testing.T) {
 
 	tt := time.Date(2025, 10, 16, 10, 30, 5, 0, time.Local)
 
-	cronExpression := "0 0 10 * * ?" // Every day at 10:00 AM
+	cronExpression := "0 0 10 * * ?"
 	parser := cron.NewParser(cron.Second | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
-	sche, err := GetCronSche(cronExpression, &parser)
+	sche, err := ParseCron(cronExpression, &parser)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ttt := (*sche).Next(tt)
-	// fmt.Println(ttt.Format("2006-01-02 15:04:05"))
 
-	// Test cases
 	tests := []struct {
 		name          string
-		job           JobData
+		job           Rule
 		expectedTime  time.Time
 		expectedError error
 	}{
 		{
 			name: "Test JobTypeEveryMonth",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     15,
-				Hour:    10,
-				Minute:  0,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    15,
+				Hour:   10,
+				Minute: 0,
+				Second: 0,
 			},
 			expectedTime:  time.Date(tt.Year(), tt.Month()+1, 15, 10, 0, 0, 0, time.Local),
 			expectedError: nil,
 		},
 		{
 			name: "Test JobTypeEveryWeek",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Tuesday,
 				Hour:    10,
 				Minute:  0,
 				Second:  0,
 			},
-			expectedTime:  time.Date(2025, 10, 21, 10, 0, 0, 0, time.Local), // Assuming current date is March 7, 2022
+			expectedTime:  time.Date(2025, 10, 21, 10, 0, 0, 0, time.Local),
 			expectedError: nil,
 		},
 		{
 			name: "Test JobTypeEveryDay",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    10,
-				Minute:  0,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   10,
+				Minute: 0,
+				Second: 0,
 			},
-			expectedTime:  time.Date(2025, 10, 17, 10, 0, 0, 0, time.Local), // Assuming current date is March 7, 2022
+			expectedTime:  time.Date(2025, 10, 17, 10, 0, 0, 0, time.Local),
 			expectedError: nil,
 		},
 		{
 			name: "Test JobTypeEveryHour",
-			job: JobData{
-				JobType: JobTypeEveryHour,
-				Minute:  0,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryHour,
+				Minute: 0,
+				Second: 0,
 			},
-			expectedTime:  time.Date(2025, 10, 16, 11, 0, 0, 0, time.Local), // Assuming current date is March 7, 2022, 10:30 AM
+			expectedTime:  time.Date(2025, 10, 16, 11, 0, 0, 0, time.Local),
 			expectedError: nil,
 		},
 		{
 			name: "Test JobTypeEveryMinute",
-			job: JobData{
-				JobType: JobTypeEveryMinute,
-				Second:  12,
+			job: Rule{
+				Kind:   JobTypeEveryMinute,
+				Second: 12,
 			},
-			expectedTime:  time.Date(tt.Year(), tt.Month(), tt.Day(), tt.Hour(), tt.Minute(), 12, 0, time.Local), // Assuming current date is March 7, 2022, 10:30 AM
+			expectedTime:  time.Date(tt.Year(), tt.Month(), tt.Day(), tt.Hour(), tt.Minute(), 12, 0, time.Local),
 			expectedError: nil,
 		},
 		{
 			name: "Test JobTypeIntervalHour",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     tt,
 				IntervalTime: 1 * time.Hour,
 			},
@@ -95,8 +92,8 @@ func TestGetNextTime(t *testing.T) {
 		},
 		{
 			name: "Test JobTypeIntervalMinute",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     tt,
 				IntervalTime: 1 * time.Minute,
 			},
@@ -105,27 +102,27 @@ func TestGetNextTime(t *testing.T) {
 		},
 		{
 			name: "Test JobTypeIntervalSecond",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     tt,
 				IntervalTime: 1 * time.Second,
 			},
-			expectedTime:  tt.Add(1 * time.Second), // Assuming current date is March 7, 2022, 10:30 AM
+			expectedTime:  tt.Add(1 * time.Second),
 			expectedError: nil,
 		},
 		{
 			name: "Test JobTypeCron",
-			job: JobData{
-				JobType:        JobTypeCron,
+			job: Rule{
+				Kind:           JobTypeCron,
 				CronExpression: cronExpression,
 				CronSchedule:   sche,
 			},
-			expectedTime: time.Date(2025, 10, 17, 10, 0, 0, 0, time.Local), // Assuming current date is March 7, 2022, 10:30 AM
+			expectedTime: time.Date(2025, 10, 17, 10, 0, 0, 0, time.Local),
 		},
 		{
-			name: "Test unknown JobType",
-			job: JobData{
-				JobType: JobType("100"),
+			name: "Test unknown Kind",
+			job: Rule{
+				Kind: "100",
 			},
 			expectedTime:  time.Time{},
 			expectedError: errors.New("未知的任务类型: 100"),
@@ -134,8 +131,7 @@ func TestGetNextTime(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// loc := time.FixedZone("CST", 8*3600)
-			nextTime, err := GetNextTime(tt, test.job)
+			nextTime, err := Next(tt, test.job)
 			if err != nil {
 				if test.expectedError == nil || err.Error() != test.expectedError.Error() {
 					t.Errorf("Expected error: %v, Got error: %v", test.expectedError, err)
@@ -153,46 +149,46 @@ func TestGetNextTime(t *testing.T) {
 func TestValidateJobData(t *testing.T) {
 	tests := []struct {
 		name     string
-		job      JobData
+		job      Rule
 		expected error
 	}{
 		{
 			name: "有效月任务",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     15,
-				Hour:    12,
-				Minute:  30,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    15,
+				Hour:   12,
+				Minute: 30,
+				Second: 0,
 			},
 			expected: nil,
 		},
 		{
 			name: "无效月任务-日期太小",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     0,
-				Hour:    12,
-				Minute:  30,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    0,
+				Hour:   12,
+				Minute: 30,
+				Second: 0,
 			},
 			expected: ErrMonthDay,
 		},
 		{
 			name: "无效月任务-日期太大",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     32,
-				Hour:    12,
-				Minute:  30,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    32,
+				Hour:   12,
+				Minute: 30,
+				Second: 0,
 			},
 			expected: ErrMonthDay,
 		},
 		{
 			name: "有效周任务",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Monday,
 				Hour:    12,
 				Minute:  30,
@@ -202,8 +198,8 @@ func TestValidateJobData(t *testing.T) {
 		},
 		{
 			name: "无效周任务-星期超出范围",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Weekday(7), // 超出范围
 				Hour:    12,
 				Minute:  30,
@@ -213,8 +209,8 @@ func TestValidateJobData(t *testing.T) {
 		},
 		{
 			name: "有效间隔任务",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     time.Now(),
 				IntervalTime: time.Minute,
 				Hour:         12,
@@ -225,8 +221,8 @@ func TestValidateJobData(t *testing.T) {
 		},
 		{
 			name: "无效间隔任务-间隔时间为0",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     time.Now(),
 				IntervalTime: 0,
 				Hour:         12,
@@ -237,8 +233,8 @@ func TestValidateJobData(t *testing.T) {
 		},
 		{
 			name: "无效间隔任务-创建时间为空",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     time.Time{},
 				IntervalTime: time.Minute,
 				Hour:         12,
@@ -249,31 +245,31 @@ func TestValidateJobData(t *testing.T) {
 		},
 		{
 			name: "无效小时",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    24, // 无效小时
-				Minute:  30,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   24, // 无效小时
+				Minute: 30,
+				Second: 0,
 			},
 			expected: ErrHour,
 		},
 		{
 			name: "无效分钟",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    12,
-				Minute:  60, // 无效分钟
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   12,
+				Minute: 60, // 无效分钟
+				Second: 0,
 			},
 			expected: ErrMinute,
 		},
 		{
 			name: "无效秒数",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    12,
-				Minute:  30,
-				Second:  60, // 无效秒数
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   12,
+				Minute: 30,
+				Second: 60, // 无效秒数
 			},
 			expected: ErrSecond,
 		},
@@ -281,7 +277,7 @@ func TestValidateJobData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := validateJobData(tt.job)
+			err := validate(tt.job)
 			assert.Equal(t, tt.expected, err)
 		})
 	}
@@ -294,14 +290,14 @@ func TestCalculateNextInterval(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "间隔1小时-当前时间在创建时间之后",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     createTime,
 				IntervalTime: time.Hour,
 			},
@@ -310,8 +306,8 @@ func TestCalculateNextInterval(t *testing.T) {
 		},
 		{
 			name: "间隔30分钟-刚好在间隔点上",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     createTime,
 				IntervalTime: 30 * time.Minute,
 			},
@@ -320,8 +316,8 @@ func TestCalculateNextInterval(t *testing.T) {
 		},
 		{
 			name: "间隔1天-跨天",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     createTime,
 				IntervalTime: 24 * time.Hour,
 			},
@@ -345,66 +341,66 @@ func TestCalculateNextMonthTime(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "本月还能执行",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     20,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    20,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 20, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "本月已过，下个月执行",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     10,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    10,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 7, 10, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "2月30日调整到2月28日",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     30,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    30,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 2, 15, 12, 30, 45, 0, time.UTC),
 			expected:    time.Date(2023, 2, 28, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "闰年2月29日",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     29,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    29,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2024, 2, 15, 12, 30, 45, 0, time.UTC), // 2024是闰年
 			expected:    time.Date(2024, 2, 29, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "跨年",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     15,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    15,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 12, 20, 12, 30, 45, 0, time.UTC),
 			expected:    time.Date(2024, 1, 15, 12, 30, 45, 0, time.UTC),
@@ -421,22 +417,21 @@ func TestCalculateNextMonthTime(t *testing.T) {
 }
 
 func TestCalculateNextMonthTimeOnce(t *testing.T) {
-	// baseTime := time.Date(2023, 6, 15, 12, 30, 45, 0, time.UTC)
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "2月30日调整到2月28日",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     30,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    30,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 1, 31, 12, 30, 45, 0, time.UTC),
 			expected:    time.Date(2023, 2, 28, 12, 30, 45, 0, time.UTC),
@@ -458,14 +453,14 @@ func TestCalculateNextWeekTime(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "本周还能执行-周五",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Friday,
 				Hour:    12,
 				Minute:  30,
@@ -476,8 +471,8 @@ func TestCalculateNextWeekTime(t *testing.T) {
 		},
 		{
 			name: "本周已过，下周执行-周三",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Wednesday,
 				Hour:    12,
 				Minute:  30,
@@ -488,8 +483,8 @@ func TestCalculateNextWeekTime(t *testing.T) {
 		},
 		{
 			name: "同一天但时间已过",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Thursday,
 				Hour:    10, // 早于当前时间
 				Minute:  30,
@@ -500,8 +495,8 @@ func TestCalculateNextWeekTime(t *testing.T) {
 		},
 		{
 			name: "跨月",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Monday,
 				Hour:    12,
 				Minute:  30,
@@ -527,39 +522,39 @@ func TestCalculateNextDayTime(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "今天还能执行",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    14,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   14,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 15, 14, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "今天已过，明天执行",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    10,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   10,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 16, 10, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "跨月",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    10,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   10,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 6, 30, 12, 30, 45, 0, time.UTC),
 			expected:    time.Date(2023, 7, 1, 10, 30, 45, 0, time.UTC),
@@ -581,36 +576,36 @@ func TestCalculateNextHourTime(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "本小时还能执行",
-			job: JobData{
-				JobType: JobTypeEveryHour,
-				Minute:  45,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryHour,
+				Minute: 45,
+				Second: 0,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 15, 12, 45, 0, 0, time.UTC),
 		},
 		{
 			name: "本小时已过，下小时执行",
-			job: JobData{
-				JobType: JobTypeEveryHour,
-				Minute:  15,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryHour,
+				Minute: 15,
+				Second: 0,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 15, 13, 15, 0, 0, time.UTC),
 		},
 		{
 			name: "跨天",
-			job: JobData{
-				JobType: JobTypeEveryHour,
-				Minute:  15,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryHour,
+				Minute: 15,
+				Second: 0,
 			},
 			currentTime: time.Date(2023, 6, 15, 23, 30, 45, 0, time.UTC),
 			expected:    time.Date(2023, 6, 16, 0, 15, 0, 0, time.UTC),
@@ -632,33 +627,33 @@ func TestCalculateNextMinuteTime(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "本分钟还能执行",
-			job: JobData{
-				JobType: JobTypeEveryMinute,
-				Second:  50,
+			job: Rule{
+				Kind:   JobTypeEveryMinute,
+				Second: 50,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 15, 12, 30, 50, 0, time.UTC),
 		},
 		{
 			name: "本分钟已过，下分钟执行",
-			job: JobData{
-				JobType: JobTypeEveryMinute,
-				Second:  30,
+			job: Rule{
+				Kind:   JobTypeEveryMinute,
+				Second: 30,
 			},
 			currentTime: baseTime,
 			expected:    time.Date(2023, 6, 15, 12, 31, 30, 0, time.UTC),
 		},
 		{
 			name: "跨小时",
-			job: JobData{
-				JobType: JobTypeEveryMinute,
-				Second:  30,
+			job: Rule{
+				Kind:   JobTypeEveryMinute,
+				Second: 30,
 			},
 			currentTime: time.Date(2023, 6, 15, 12, 59, 45, 0, time.UTC),
 			expected:    time.Date(2023, 6, 15, 13, 0, 30, 0, time.UTC),
@@ -680,24 +675,24 @@ func TestGetNextTime_Integration(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		job      JobData
+		job      Rule
 		expected time.Time
 	}{
 		{
 			name: "月任务集成测试",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     20,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    20,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			expected: time.Date(2023, 6, 20, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "周任务集成测试",
-			job: JobData{
-				JobType: JobTypeEveryWeek,
+			job: Rule{
+				Kind:    JobTypeEveryWeek,
 				Weekday: time.Friday,
 				Hour:    12,
 				Minute:  30,
@@ -707,8 +702,8 @@ func TestGetNextTime_Integration(t *testing.T) {
 		},
 		{
 			name: "间隔任务集成测试",
-			job: JobData{
-				JobType:      JobTypeInterval,
+			job: Rule{
+				Kind:         JobTypeInterval,
 				BaseTime:     time.Date(2023, 6, 15, 10, 0, 0, 0, time.UTC),
 				IntervalTime: time.Hour,
 			},
@@ -718,7 +713,7 @@ func TestGetNextTime_Integration(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := GetNextTime(now, tt.job)
+			result, err := Next(now, tt.job)
 			assert.NoError(t, err)
 			assert.Equal(t, tt.expected, *result)
 		})
@@ -731,24 +726,24 @@ func TestGetNextTime_ErrorCases(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		job      JobData
+		job      Rule
 		expected error
 	}{
 		{
 			name: "未知任务类型",
-			job: JobData{
-				JobType: "99", // 无效类型
+			job: Rule{
+				Kind: "99", // 无效类型
 			},
 			expected: errors.New("未知的任务类型: 99"),
 		},
 		{
 			name: "无效月任务日期",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     32, // 无效日期
-				Hour:    12,
-				Minute:  30,
-				Second:  0,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    32, // 无效日期
+				Hour:   12,
+				Minute: 30,
+				Second: 0,
 			},
 			expected: ErrMonthDay,
 		},
@@ -756,7 +751,7 @@ func TestGetNextTime_ErrorCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := GetNextTime(now, tt.job)
+			result, err := Next(now, tt.job)
 			assert.Nil(t, result)
 			assert.Equal(t, tt.expected, err)
 		})
@@ -767,52 +762,52 @@ func TestGetNextTime_ErrorCases(t *testing.T) {
 func TestGetNextTime_EdgeCases(t *testing.T) {
 	tests := []struct {
 		name        string
-		job         JobData
+		job         Rule
 		currentTime time.Time
 		expected    time.Time
 	}{
 		{
 			name: "刚好在执行时间点上-应该到下一个周期",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 6, 15, 12, 30, 45, 0, time.UTC),
 			expected:    time.Date(2023, 6, 16, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "刚好在执行时间点上-应该到下一个周期-秒",
-			job: JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 6, 16, 12, 30, 44, 0, time.UTC),
 			expected:    time.Date(2023, 6, 16, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "闰年2月29日",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     29,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    29,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2024, 2, 15, 12, 30, 45, 0, time.UTC), // 闰年
 			expected:    time.Date(2024, 2, 29, 12, 30, 45, 0, time.UTC),
 		},
 		{
 			name: "非闰年2月29日调整到28日",
-			job: JobData{
-				JobType: JobTypeEveryMonth,
-				Day:     29,
-				Hour:    12,
-				Minute:  30,
-				Second:  45,
+			job: Rule{
+				Kind:   JobTypeEveryMonth,
+				Day:    29,
+				Hour:   12,
+				Minute: 30,
+				Second: 45,
 			},
 			currentTime: time.Date(2023, 2, 15, 12, 30, 45, 0, time.UTC), // 非闰年
 			expected:    time.Date(2023, 2, 28, 12, 30, 45, 0, time.UTC),
@@ -821,7 +816,7 @@ func TestGetNextTime_EdgeCases(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := GetNextTime(tt.currentTime, tt.job)
+			result, err := Next(tt.currentTime, tt.job)
 			assert.NoError(t, err)
 			assert.Equal(t, tt.expected, *result)
 		})
@@ -841,14 +836,14 @@ func TestGetNextTime_Timezone(t *testing.T) {
 		t.Run(loc.String(), func(t *testing.T) {
 			currentTime := time.Date(2023, 6, 15, 12, 30, 45, 0, loc)
 
-			job := JobData{
-				JobType: JobTypeEveryDay,
-				Hour:    14,
-				Minute:  30,
-				Second:  45,
+			job := Rule{
+				Kind:   JobTypeEveryDay,
+				Hour:   14,
+				Minute: 30,
+				Second: 45,
 			}
 
-			result, err := GetNextTime(currentTime, job)
+			result, err := Next(currentTime, job)
 			assert.NoError(t, err)
 
 			expected := time.Date(2023, 6, 15, 14, 30, 45, 0, loc)
@@ -859,7 +854,7 @@ func TestGetNextTime_Timezone(t *testing.T) {
 }
 
 func TestGetCronSche_NilParser(t *testing.T) {
-	_, err := GetCronSche("* * * * *", nil)
+	_, err := ParseCron("* * * * *", nil)
 	if err != ErrCronParser {
 		t.Errorf("expected ErrCronParser, got %v", err)
 	}
@@ -867,7 +862,7 @@ func TestGetCronSche_NilParser(t *testing.T) {
 
 func TestGetCronSche_EmptyExpression(t *testing.T) {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	_, err := GetCronSche("", &parser)
+	_, err := ParseCron("", &parser)
 	if err != ErrCronExpression {
 		t.Errorf("expected ErrCronExpression, got %v", err)
 	}
@@ -875,65 +870,65 @@ func TestGetCronSche_EmptyExpression(t *testing.T) {
 
 func TestGetCronSche_InvalidExpression(t *testing.T) {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	_, err := GetCronSche("invalid cron", &parser)
+	_, err := ParseCron("invalid cron", &parser)
 	if err == nil {
 		t.Error("expected error for invalid cron expression")
 	}
 }
 
 func TestJobTypeEverySecond_Unhandled(t *testing.T) {
-	job := JobData{
-		JobType: JobTypeEverySecond,
+	job := Rule{
+		Kind: JobTypeEverySecond,
 	}
-	_, err := GetNextTime(time.Now(), job)
+	_, err := Next(time.Now(), job)
 	if err == nil {
 		t.Error("expected error for unhandled JobTypeEverySecond")
 	}
 }
 
 func TestValidateJobData_CronNilSchedule(t *testing.T) {
-	job := JobData{
-		JobType:        JobTypeCron,
+	job := Rule{
+		Kind:           JobTypeCron,
 		CronExpression: "* * * * *",
 		CronSchedule:   nil,
 	}
-	err := validateJobData(job)
+	err := validate(job)
 	if err != ErrCronParser {
 		t.Errorf("expected ErrCronParser, got %v", err)
 	}
 }
 
 func TestValidateJobData_CronEmptyExpression(t *testing.T) {
-	job := JobData{
-		JobType:        JobTypeCron,
+	job := Rule{
+		Kind:           JobTypeCron,
 		CronExpression: "",
 		CronSchedule:   nil,
 	}
-	err := validateJobData(job)
+	err := validate(job)
 	if err != ErrCronExpression {
 		t.Errorf("expected ErrCronExpression, got %v", err)
 	}
 }
 
 func TestValidateJobData_IntervalNegative(t *testing.T) {
-	job := JobData{
-		JobType:      JobTypeInterval,
+	job := Rule{
+		Kind:         JobTypeInterval,
 		IntervalTime: 0,
 		BaseTime:     time.Now(),
 	}
-	err := validateJobData(job)
+	err := validate(job)
 	if err != ErrIntervalTime {
 		t.Errorf("expected ErrIntervalTime, got %v", err)
 	}
 }
 
 func TestValidateJobData_IntervalZeroBaseTime(t *testing.T) {
-	job := JobData{
-		JobType:      JobTypeInterval,
+	job := Rule{
+		Kind:         JobTypeInterval,
 		IntervalTime: time.Second,
 		BaseTime:     time.Time{},
 	}
-	err := validateJobData(job)
+	err := validate(job)
 	if err != ErrBaseTime {
 		t.Errorf("expected ErrBaseTime, got %v", err)
 	}
@@ -942,8 +937,8 @@ func TestValidateJobData_IntervalZeroBaseTime(t *testing.T) {
 func TestCalculateNextInterval_ExactBoundary(t *testing.T) {
 	baseTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	now := baseTime.Add(2 * time.Second)
-	job := JobData{
-		JobType:      JobTypeInterval,
+	job := Rule{
+		Kind:         JobTypeInterval,
 		BaseTime:     baseTime,
 		IntervalTime: time.Second,
 	}

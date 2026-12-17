@@ -25,7 +25,7 @@ func TestVersionToPriority(t *testing.T) {
 			want:    0,
 			wantErr: false,
 		},
-				{
+		{
 			name:    "standard version1",
 			version: "1.0.0",
 			want:    1000000000000,

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/yuninks/timerx/internal/testredis"
 )
 
 func TestInitLeader_NilRedis(t *testing.T) {
@@ -61,7 +62,6 @@ func extractHashTag(key string) string {
 	return ""
 }
 
-// ensure redis import used for InitLeader type checking
 var _ redis.UniversalClient
 
 // 模拟 Redis 故障的 hook
@@ -90,7 +90,7 @@ func (h *failHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.Pro
 // 锁续期遇到 Redis 错误后锁会过期并被其他实例抢到，原 Leader 必须退位，不能长期双 Leader
 func TestLeader_StepDownAfterRefreshError(t *testing.T) {
 	ctx := context.Background()
-	opt := &redis.Options{Addr: "localhost:6379", Password: "123456"}
+	opt := testredis.Options()
 
 	clientA := redis.NewClient(opt)
 	defer clientA.Close()

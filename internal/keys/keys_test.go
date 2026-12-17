@@ -1,4 +1,4 @@
-package timerx
+package keys
 
 import (
 	"testing"
@@ -25,9 +25,9 @@ func TestSanitizeKeyPrefix(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := sanitizeKeyPrefix(tt.input)
+			got := SanitizePrefix(tt.input)
 			if got != tt.expected {
-				t.Errorf("sanitizeKeyPrefix(%q) = %q, want %q", tt.input, got, tt.expected)
+				t.Errorf("SanitizePrefix(%q) = %q, want %q", tt.input, got, tt.expected)
 			}
 		})
 	}
@@ -35,8 +35,8 @@ func TestSanitizeKeyPrefix(t *testing.T) {
 
 func TestSanitizeKeyPrefixConsistency(t *testing.T) {
 	// 两个仅含 {} 不同的 keyPrefix 应该 sanitize 成相同值
-	a := sanitizeKeyPrefix("foo{bar")
-	b := sanitizeKeyPrefix("foo_bar")
+	a := SanitizePrefix("foo{bar")
+	b := SanitizePrefix("foo_bar")
 	if a != b {
 		t.Errorf("expected consistent sanitization: %q != %q", a, b)
 	}

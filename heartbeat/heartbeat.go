@@ -22,20 +22,19 @@ type HeartBeat struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	redis  redis.UniversalClient // redis
+	redis  redis.UniversalClient
 	logger logger.Logger
 
 	priority *priority.Priority // (允许nil)全局优先级
 	leader   *leader.Leader     // (允许nil)领导
 
 	heartbeatKey string // 心跳Key 有序集合
-	instanceId   string // 实例ID
+	instanceID   string // 实例ID
 
 	wg sync.WaitGroup
 }
 
 func InitHeartBeat(ctx context.Context, ref redis.UniversalClient, keyPrefix string, opts ...Option) (*HeartBeat, error) {
-
 	if ref == nil {
 		return nil, errors.New("redis is nil")
 	}
@@ -54,63 +53,60 @@ func InitHeartBeat(ctx context.Context, ref redis.UniversalClient, keyPrefix str
 		redis:      ref,
 		logger:     op.logger,
 		leader:     op.leader,
-		instanceId: op.instanceId,
+		instanceID: op.instanceID,
 	}
 
-	l.logger.Infof(l.ctx, "InitHeartBeat InstanceId %s lockKey:%s", l.instanceId, l.heartbeatKey)
+	l.logger.Infof(l.ctx, "InitHeartBeat InstanceId %s lockKey:%s", l.instanceID, l.heartbeatKey)
 
 	l.startDaemon()
 
 	return l, nil
 }
 
-func (l *HeartBeat) Close() {
-	l.cleanHeartbeat(true)
-	l.cancel()
-	l.wg.Wait()
+func (h *HeartBeat) Close() {
+	h.cleanHeartbeat(true)
+	h.cancel()
+	h.wg.Wait()
 }
 
-func (l *HeartBeat) startDaemon() {
+func (h *HeartBeat) startDaemon() {
+	h.wg.Add(1)
+	go h.heartbeatLoop()
 
-	l.wg.Add(1)
-	go l.heartbeatLoop()
-
-	l.wg.Add(1)
-	go l.cleanHeartbeatLoop()
-
+	h.wg.Add(1)
+	go h.cleanHeartbeatLoop()
 }
 
 // 心跳上报
 // 需要确定当前存活的实例&当前实例是否是领导
-func (l *HeartBeat) heartbeatLoop() {
-	defer l.wg.Done()
+func (h *HeartBeat) heartbeatLoop() {
+	defer h.wg.Done()
 
 	// 先执行一次
-	l.heartbeat()
+	h.heartbeat()
 
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-l.ctx.Done():
+		case <-h.ctx.Done():
 			return
 		case <-ticker.C:
-			l.heartbeat()
+			h.heartbeat()
 		}
 	}
-
 }
 
 // 单次心跳
-func (l *HeartBeat) heartbeat() error {
-	err := l.redis.ZAdd(l.ctx, l.heartbeatKey, redis.Z{
+func (h *HeartBeat) heartbeat() error {
+	err := h.redis.ZAdd(h.ctx, h.heartbeatKey, redis.Z{
 		Score:  float64(time.Now().UnixMilli()),
-		Member: l.instanceId,
+		Member: h.instanceID,
 	}).Err()
 
 	if err != nil {
-		l.logger.Errorf(l.ctx, "heartbeat redis.ZAdd err:%v", err)
+		h.logger.Errorf(h.ctx, "heartbeat redis.ZAdd err:%v", err)
 		return err
 	}
 
@@ -118,40 +114,37 @@ func (l *HeartBeat) heartbeat() error {
 }
 
 // 心跳清理（leader可操作）
-func (l *HeartBeat) cleanHeartbeatLoop() {
-	defer l.wg.Done()
+func (h *HeartBeat) cleanHeartbeatLoop() {
+	defer h.wg.Done()
 
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-l.ctx.Done():
+		case <-h.ctx.Done():
 			return
 		case <-ticker.C:
-			if l.leader != nil {
-				if !l.leader.IsLeader() {
-					// l.logger.Infof(l.ctx, "cleanHeartbeatLoop not leader")
+			if h.leader != nil {
+				if !h.leader.IsLeader() {
 					continue
 				}
 			}
-			l.cleanHeartbeat(false)
+			h.cleanHeartbeat(false)
 		}
 	}
-
 }
 
 // 单次清理
-func (l *HeartBeat) cleanHeartbeat(cleanSelf bool) error {
-
+func (h *HeartBeat) cleanHeartbeat(cleanSelf bool) error {
 	// 仅移除自己
 	if cleanSelf {
-		return l.redis.ZRem(l.ctx, l.heartbeatKey, l.instanceId).Err()
+		return h.redis.ZRem(h.ctx, h.heartbeatKey, h.instanceID).Err()
 	}
 
 	// 移除心跳
-	if err := l.redis.ZRemRangeByScore(l.ctx, l.heartbeatKey, "0", strconv.FormatInt(time.Now().Add(-15*time.Second).UnixMilli(), 10)).Err(); err != nil {
-		l.logger.Errorf(l.ctx, "cleanHeartbeat ZRemRangeByScore err:%v", err)
+	if err := h.redis.ZRemRangeByScore(h.ctx, h.heartbeatKey, "0", strconv.FormatInt(time.Now().Add(-15*time.Second).UnixMilli(), 10)).Err(); err != nil {
+		h.logger.Errorf(h.ctx, "cleanHeartbeat ZRemRangeByScore err:%v", err)
 	}
 
 	return nil

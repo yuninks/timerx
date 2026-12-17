@@ -8,13 +8,12 @@ import (
 
 type Options struct {
 	logger     logger.Logger
-	instanceId string
+	instanceID string
 	priority   *priority.Priority // 全局优先级
 	source     string             // 来源服务
 }
 
 func defaultOptions() Options {
-
 	u, err := uuid.NewV7()
 	if err != nil {
 		u = uuid.New()
@@ -22,7 +21,7 @@ func defaultOptions() Options {
 
 	return Options{
 		logger:     logger.NewLogger(),
-		instanceId: u.String(),
+		instanceID: u.String(),
 	}
 }
 
@@ -48,9 +47,9 @@ func WithPriority(p *priority.Priority) Option {
 	}
 }
 
-func WithInstanceId(instanceId string) Option {
+func WithInstanceId(instanceID string) Option {
 	return func(o *Options) {
-		o.instanceId = instanceId
+		o.instanceID = instanceID
 	}
 }
 

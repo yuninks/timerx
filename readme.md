@@ -514,39 +514,67 @@ Once 数据在最后一次计划执行时间后默认保留 30 分钟，长时�
 
 ## 开发与测试
 
+请使用专用 Redis 实例。集成测试会删除测试前缀下的键。单机默认连接 `localhost:6379`，密码为 `123456`。集群默认连接本机的 7001、7002 和 7003 端口，使用无密码配置。可按实际环境设置以下变量。
+
 ```bash
+export TIMERX_TEST_REDIS=127.0.0.1:26379
+export TIMERX_TEST_PASSWORD=123456
+export TIMERX_TEST_CLUSTER=127.0.0.1:27481,127.0.0.1:27482,127.0.0.1:27483
+
+gofmt -l .
 go build ./...
 go vet ./...
-go test ./... -count=1
+go test -count=1 -v ./...
+go test -race -count=1 -v ./...
 ```
 
-- 根包与 `priority`、`leader` 的部分用例依赖本地 Redis（`localhost:6379`，密码 `123456`，与示例一致）；不可用时 `regression_test.go`、`leader` 的用例会 `Skip`，而 `priority` 的用例会失败。
-- `go test -race` 需要本机 CGO 工具链（Windows 下需 gcc），CI 建议在 Linux 上跑。
-- 单元测试覆盖：`GetNextTime` 全分支、Option 默认值、key 哈希标签、`Single` 基础能力、`Once` 键格式、leader 退位；集成测试位于 `regression_test.go` 和 `distributed_test.go`。Redis Cluster 测试使用本地 7001 到 7003 端口，无法连接时跳过。请使用专用测试实例，测试会清理对应前缀的键。
-- `cluster_test.go` / `once_test.go` 的用例在 Redis 不可用时不会失败，但多数只断言“注册返回 error 为 nil”，不验证实际执行，不能作为调度正确性的回归依据。
+- 连接无密码单机时显式设置 `TIMERX_TEST_PASSWORD=""`。若 Redis 无法连接，相关集成测试会跳过。完整回归时请核对输出中的 `SKIP`。
+- 竞态检测需要 CGO 工具链。GitLab CI 使用 Linux 和 Redis 单机，集群用例需要另行提供集群地址。
+- `distributed_test.go` 和 `regression_test.go` 覆盖实际调度、故障恢复和集群分片。`refactor_test.go` 校验旧版 Redis 数据格式、并发关闭和取消启动。
+- 参见[压测工具](bench/README.md)、[内部拆包对比](bench/packages/report.md)和[前一轮重构报告](bench/refactor/report.md)。
 
 ## 目录结构
 
+应用继续导入 `github.com/yuninks/timerx`。根包负责公开接口、组装分片和协调生命周期。原有的 `leader`、`heartbeat`、`priority` 和 `logger` 保留独立导入路径。
+
 ```text
 .
-├── single.go        # Single：进程内定时器（100ms 轮询）
-├── cluster.go       # Cluster：Redis 集群定时器（leader 调度 + 队列消费）
-├── once.go          # Once：分布式一次性/延迟任务
-├── distributed.go   # 分片路由、消费、任务锁与优雅关闭
-├── schedule.go      # 任期校验、批量投递和增量调度
-├── queue.go         # 就绪队列：BLMOVE、ack/nack、失活回收
-├── next_time.go     # 下次执行时间计算（月/周/日/时/分/间隔/cron）
-├── option.go        # 通用 Option 与 cron 解析器
-├── types.go         # JobType / JobData
-├── keys.go          # keyPrefix 清洗（hash tag 安全）
-├── error.go         # 错误定义
-├── leader/          # Leader 选举（锁 + 校验）
-├── heartbeat/       # 实例心跳上报
-├── priority/        # 优先级/版本灰度
-├── logger/          # 日志接口与默认实现
-├── example/         # single / cluster / cluster_redis / once 示例
-└── cmd/             # 手工调试入口
+├── single.go            # 本机任务注册、查询与删除
+├── single_scheduler.go  # 本机调度循环、去重与回调
+├── cluster.go           # 周期任务注册和分片路由
+├── cluster_worker.go    # 周期任务执行与凭据校验
+├── once.go              # 一次性任务接口与分片路由
+├── once_worker.go       # 一次性任务回调及结果交接
+├── shard.go             # 分片组装、选主与心跳
+├── lifecycle.go         # 统一启动、停止与排空
+├── schedule.go          # 分布式计划同步与批量投递
+├── next_time.go         # 公开时间计算接口
+├── option.go            # 通用配置与 Cron 解析器
+├── types.go             # 公共任务类型和本机注册记录
+├── error.go             # 对外错误变量
+├── internal/
+│   ├── keys/            # Redis 键、任务 ID 编码与分片规则
+│   ├── queue/           # 领取、并发消费、确认、排空与失活回收
+│   ├── tasklock/        # 任务锁、续约和丢锁取消
+│   ├── scripts/         # 编译时嵌入的调度、锁和队列 Lua 脚本
+│   ├── schedule/        # 日历、间隔与 Cron 时间计算
+│   ├── oncestore/       # Once 存储、重试决策和原子收尾
+│   └── testredis/       # 集成测试的连接配置和前缀清理
+├── leader/              # 主节点选举
+├── heartbeat/           # 实例心跳
+├── priority/            # 优先级和版本选择
+├── logger/              # 日志接口与默认实现
+├── example/             # 使用示例
+├── bench/               # 压测脚本和报告
+└── cmd/                 # 调试入口和压测工具
 ```
+
+### 修改时需要保持的约定
+
+- **分片与键名**。分片算法、任务编码和键前缀决定已有数据的位置。修改 `internal/keys` 时，应同时验证旧数据读取和回滚路径。
+- **任务确认**。`queue.Ack` 由消费循环确认，`queue.Requeue` 退回就绪队列，`queue.Unknown` 处理缺少回调的投递。返回 `queue.Finalized` 时，消费循环不会再发一次确认。Once 的版本校验、重试或清理、凭据确认由同一个 Lua 脚本完成。
+- **关闭顺序**。`Drain` 停止新任务进入，`Draining` 通知调度循环退出，`Drained` 在消费者和回调收尾结束后关闭。正常排空时仍需维持心跳与锁续期。
+- **时间计算**。根包 `schedule.go` 负责 Redis 调度流程，`internal/schedule` 只计算时间。内部包不导入根包，公开类型与内部规则的转换放在 `next_time.go`。
 
 ## 待实现
 

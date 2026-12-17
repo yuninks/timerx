@@ -21,19 +21,19 @@ type MockLogger struct {
 	mu     sync.Mutex
 }
 
-func (m *MockLogger) Infof(ctx context.Context, format string, args ...interface{}) {
+func (m *MockLogger) Infof(ctx context.Context, format string, args ...any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Infos = append(m.Infos, fmt.Sprintf(format, args...))
 }
 
-func (m *MockLogger) Errorf(ctx context.Context, format string, args ...interface{}) {
+func (m *MockLogger) Errorf(ctx context.Context, format string, args ...any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Errors = append(m.Errors, fmt.Sprintf(format, args...))
 }
 
-func (m *MockLogger) Warnf(ctx context.Context, format string, args ...interface{}) {
+func (m *MockLogger) Warnf(ctx context.Context, format string, args ...any) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Warns = append(m.Warns, fmt.Sprintf(format, args...))
@@ -47,7 +47,21 @@ func (m *MockLogger) Clear() {
 	m.Warns = nil
 }
 
-// 测试基础功能
+func (m *MockLogger) containsLog(fragment string, isError bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	messages := m.Infos
+	if isError {
+		messages = m.Errors
+	}
+	for _, msg := range messages {
+		if strings.Contains(msg, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestSingleTimer_Basic(t *testing.T) {
 	ctx := context.Background()
 	mockLogger := &MockLogger{}
@@ -61,7 +75,7 @@ func TestSingleTimer_Basic(t *testing.T) {
 	assert.Equal(t, 0, timer.TaskCount())
 
 	var executionCount int32
-	taskFunc := func(ctx context.Context, data interface{}) error {
+	taskFunc := func(ctx context.Context, data any) error {
 		atomic.AddInt32(&executionCount, 1)
 		return nil
 	}
@@ -87,7 +101,7 @@ func TestSingleTimer_InvalidParams(t *testing.T) {
 	timer := timerx.InitSingle(ctx)
 	defer timer.Stop()
 
-	validFunc := func(ctx context.Context, data interface{}) error { return nil }
+	validFunc := func(ctx context.Context, data any) error { return nil }
 
 	// 测试空taskId
 	_, err := timer.EverySpace(ctx, "", time.Second, validFunc, nil)
@@ -112,7 +126,7 @@ func TestSingleTimer_Deduplication(t *testing.T) {
 	timer := timerx.InitSingle(ctx, timerx.WithLogger(mockLogger))
 	defer timer.Stop()
 
-	// Keep the first callback running until another tick actually attempts it.
+	// 保持首次回调运行，直到调度器再次尝试执行它。
 	release := make(chan struct{})
 	defer close(release)
 	var calls atomic.Int32
@@ -152,7 +166,7 @@ func TestSingleTimer_Concurrency(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 
-			taskFunc := func(ctx context.Context, data interface{}) error {
+			taskFunc := func(ctx context.Context, data any) error {
 				atomic.AddInt32(&executionCount, 1)
 				return nil
 			}
@@ -194,8 +208,8 @@ func TestSingleTimer_Timeout(t *testing.T) {
 	defer timer.Stop()
 
 	// 长时间运行的任务
-	longTask := func(ctx context.Context, data interface{}) error {
-		fmt.Println("long task start")
+	longTask := func(ctx context.Context, data any) error {
+
 		select {
 		case <-time.After(2 * time.Second): // 超过超时时间
 		case <-ctx.Done():
@@ -207,20 +221,7 @@ func TestSingleTimer_Timeout(t *testing.T) {
 	_, err := timer.EverySpace(ctx, "timeout-test", 100*time.Millisecond, longTask, nil)
 	assert.NoError(t, err)
 
-	time.Sleep(time.Second * 5)
-
-	// 检查是否有超时相关的错误日志
-	if len(mockLogger.Errors) == 0 {
-		t.Fatalf("expected timeout error log, got none")
-	}
-	isTimeout := false
-	for _, err := range mockLogger.Errors {
-		isTimeout = strings.Contains(err, "context deadline exceeded")
-		if isTimeout {
-			break
-		}
-	}
-	assert.True(t, isTimeout)
+	assert.Eventually(t, func() bool { return mockLogger.containsLog("context deadline exceeded", true) }, 3*time.Second, 20*time.Millisecond)
 }
 
 // 测试panic恢复
@@ -231,28 +232,14 @@ func TestSingleTimer_PanicRecovery(t *testing.T) {
 	timer := timerx.InitSingle(ctx, timerx.WithLogger(mockLogger))
 	defer timer.Stop()
 
-	panicTask := func(ctx context.Context, data interface{}) error {
+	panicTask := func(ctx context.Context, data any) error {
 		panic("test panic")
 	}
 
 	_, err := timer.EverySpace(ctx, "panic-test", 100*time.Millisecond, panicTask, nil)
 	assert.NoError(t, err)
 
-	time.Sleep(200 * time.Millisecond)
-
-	// 检查是否有panic恢复日志
-	if len(mockLogger.Errors) == 0 {
-		t.Fatalf("expected panic recovery log, got none")
-	}
-	isPanic := false
-	for _, err := range mockLogger.Errors {
-		isPanic = strings.Contains(err, "timer Single call panic err")
-		if isPanic {
-			break
-		}
-	}
-	assert.True(t, isPanic)
-
+	assert.Eventually(t, func() bool { return mockLogger.containsLog("timer Single call panic err", true) }, 3*time.Second, 20*time.Millisecond)
 }
 
 // 测试不同时间类型的任务
@@ -261,28 +248,18 @@ func TestSingleTimer_DifferentJobTypes(t *testing.T) {
 	timer := timerx.InitSingle(ctx, timerx.WithLocation(time.UTC))
 	defer timer.Stop()
 
-	var counts struct {
-		month  int32
-		week   int32
-		day    int32
-		hour   int32
-		minute int32
-		space  int32
-	}
-
-	now := time.Now().UTC()
-
-	// 月任务（下个月同一天）
-	_, err := timer.EveryMonth(ctx, "month-job", now.Day(), now.Hour(), now.Minute(), now.Second()+1,
-		func(ctx context.Context, data interface{}) error {
+	var counts struct{ month, week, space int32 }
+	target := time.Now().UTC().Add(2 * time.Second)
+	_, err := timer.EveryMonth(ctx, "month-job", target.Day(), target.Hour(), target.Minute(), target.Second(),
+		func(ctx context.Context, data any) error {
 			atomic.AddInt32(&counts.month, 1)
 			return nil
 		}, nil)
 	assert.NoError(t, err)
 
-	// 周任务（下周同一天）
-	_, err = timer.EveryWeek(ctx, "week-job", now.Weekday(), now.Hour(), now.Minute(), now.Second()+1,
-		func(ctx context.Context, data interface{}) error {
+	// 周任务与月任务应在相同的时刻触发。
+	_, err = timer.EveryWeek(ctx, "week-job", target.Weekday(), target.Hour(), target.Minute(), target.Second(),
+		func(ctx context.Context, data any) error {
 			atomic.AddInt32(&counts.week, 1)
 			return nil
 		}, nil)
@@ -290,18 +267,15 @@ func TestSingleTimer_DifferentJobTypes(t *testing.T) {
 
 	// 间隔任务（立即执行）
 	_, err = timer.EverySpace(ctx, "space-job", 100*time.Millisecond,
-		func(ctx context.Context, data interface{}) error {
+		func(ctx context.Context, data any) error {
 			atomic.AddInt32(&counts.space, 1)
 			return nil
 		}, nil)
 	assert.NoError(t, err)
 
-	time.Sleep(time.Second)
-
-	// 只有间隔任务应该执行
-	assert.Equal(t, int32(9), atomic.LoadInt32(&counts.space))
-	assert.Equal(t, int32(1), atomic.LoadInt32(&counts.month))
-	assert.Equal(t, int32(1), atomic.LoadInt32(&counts.week))
+	assert.Eventually(t, func() bool {
+		return atomic.LoadInt32(&counts.space) >= 9 && atomic.LoadInt32(&counts.month) == 1 && atomic.LoadInt32(&counts.week) == 1
+	}, 4*time.Second, 20*time.Millisecond)
 }
 
 // 测试上下文取消
@@ -313,7 +287,7 @@ func TestSingleTimer_ContextCancellation(t *testing.T) {
 
 	var executionCount int32
 	_, err := timer.EverySpace(ctx, "cancel-test", 100*time.Millisecond,
-		func(ctx context.Context, data interface{}) error {
+		func(ctx context.Context, data any) error {
 			atomic.AddInt32(&executionCount, 1)
 			return nil
 		}, nil)
@@ -332,7 +306,7 @@ func TestSingleTimer_ContextCancellation(t *testing.T) {
 	assert.Equal(t, initialCount, finalCount) // 计数不应该再增加
 
 	// 检查是否有停止日志
-	assert.Contains(t, mockLogger.Infos, "timer: context cancelled, stopping timer loop")
+	assert.Eventually(t, func() bool { return mockLogger.containsLog("timer: context cancelled, stopping timer loop", false) }, time.Second, 10*time.Millisecond)
 }
 
 // 测试扩展数据传递
@@ -347,25 +321,19 @@ func TestSingleTimer_ExtendData(t *testing.T) {
 	}
 
 	testData := &TestData{Message: "hello", Count: 42}
-	var receivedData *TestData
+	var receivedData atomic.Pointer[TestData]
 
 	_, err := timer.EverySpace(ctx, "data-test", 100*time.Millisecond,
-		func(ctx context.Context, data interface{}) error {
-			fmt.Println("data:", data)
+		func(ctx context.Context, data any) error {
+
 			if data != nil {
-				receivedData = data.(*TestData)
+				receivedData.Store(data.(*TestData))
 			}
 			return nil
 		}, testData)
 	assert.NoError(t, err)
 
-	time.Sleep(time.Second)
-
-	t.Logf("receivedData: %+v", receivedData)
-
-	assert.NotNil(t, receivedData)
-	assert.Equal(t, "hello", receivedData.Message)
-	assert.Equal(t, 42, receivedData.Count)
+	assert.Eventually(t, func() bool { return receivedData.Load() == testData }, time.Second, 10*time.Millisecond)
 }
 
 // 测试任务删除
@@ -378,14 +346,14 @@ func TestSingleTimer_TaskDeletion(t *testing.T) {
 
 	// 添加多个任务
 	index1, err := timer.EverySpace(ctx, "task-1", 100*time.Millisecond,
-		func(ctx context.Context, data interface{}) error {
+		func(ctx context.Context, data any) error {
 			atomic.AddInt32(&executionCount, 1)
 			return nil
 		}, nil)
 	assert.NoError(t, err)
 
 	index2, err := timer.EverySpace(ctx, "task-2", 100*time.Millisecond,
-		func(ctx context.Context, data interface{}) error {
+		func(ctx context.Context, data any) error {
 			atomic.AddInt32(&executionCount, 1)
 			return nil
 		}, nil)
@@ -433,7 +401,7 @@ func BenchmarkSingleTimer_AddAndExecute(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		timer.EverySpace(ctx, fmt.Sprintf("bench-%d", i), time.Millisecond,
-			func(ctx context.Context, data interface{}) error {
+			func(ctx context.Context, data any) error {
 				return nil
 			}, nil)
 	}
@@ -449,25 +417,12 @@ func TestSingleTimer_Logging(t *testing.T) {
 
 	// 添加会panic的任务
 	_, err := timer.EverySpace(ctx, "logging-test", 100*time.Millisecond,
-		func(ctx context.Context, data interface{}) error {
+		func(ctx context.Context, data any) error {
 			panic("test panic for logging")
 		}, nil)
 	assert.NoError(t, err)
 
-	time.Sleep(200 * time.Millisecond)
-
-	// 检查日志记录
-	assert.NotEmpty(t, mockLogger.Errors)
-
-	if len(mockLogger.Errors) == 0 {
-		t.Fatalf("expected panic recovery log, got none")
-	}
-	isPanic := false
-	for _, err := range mockLogger.Errors {
-		isPanic = strings.Contains(err, "test panic for logging")
-	}
-	assert.True(t, isPanic)
-
+	assert.Eventually(t, func() bool { return mockLogger.containsLog("test panic for logging", true) }, 3*time.Second, 20*time.Millisecond)
 }
 
 // 测试时区处理
@@ -485,20 +440,18 @@ func TestSingleTimer_Timezone(t *testing.T) {
 			timer := timerx.InitSingle(ctx, timerx.WithLocation(loc))
 			defer timer.Stop()
 
-			var executed bool
-			// now := time.Now().In(loc)
+			var executed atomic.Bool
 
 			// 添加下一秒执行的任务
 			_, err := timer.EverySpace(ctx, "tz-test", time.Second,
-				func(ctx context.Context, data interface{}) error {
-					fmt.Println("executed in location:", loc)
-					executed = true
+				func(ctx context.Context, data any) error {
+
+					executed.Store(true)
 					return nil
 				}, nil)
 			assert.NoError(t, err)
 
-			time.Sleep(5 * time.Second)
-			assert.True(t, executed)
+			assert.Eventually(t, executed.Load, 3*time.Second, 20*time.Millisecond)
 		})
 	}
 }

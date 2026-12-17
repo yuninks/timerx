@@ -1,4 +1,4 @@
-"""Summarize one timerxbench suite without pooling separate percentile estimates."""
+"""汇总单套压测结果，各轮分位数单独保留。"""
 import argparse
 import csv
 import json

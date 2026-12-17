@@ -5,35 +5,33 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/yuninks/timerx/internal/keys"
 	"github.com/yuninks/timerx/logger"
 )
 
 func TestOnceBuildRedisKey(t *testing.T) {
-	once := &Once{keySeparator: "[:]", keyPrefix: "test_prefix"}
 
-	key := once.buildRedisKey("normal", "task123")
+	key := keys.Task("normal", "task123")
 	if key != "normal[:]task123" {
 		t.Errorf("unexpected key: %s", key)
 	}
 }
 
 func TestOnceParseRedisKey(t *testing.T) {
-	once := &Once{keySeparator: "[:]"}
 
-	taskType, taskId, err := once.parseRedisKey("normal[:]task123")
+	taskType, taskID, err := keys.ParseTask("normal[:]task123")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if taskType != "normal" {
 		t.Errorf("unexpected taskType: %s", taskType)
 	}
-	if taskId != "task123" {
-		t.Errorf("unexpected taskId: %s", taskId)
+	if taskID != "task123" {
+		t.Errorf("unexpected taskId: %s", taskID)
 	}
 
-	_, _, err = once.parseRedisKey("invalid")
+	_, _, err = keys.ParseTask("invalid")
 	if err == nil {
 		t.Error("expected error for invalid key")
 	}
@@ -73,44 +71,6 @@ func TestOnceDataKeyFormat(t *testing.T) {
 	}
 	if !strings.HasPrefix(dataKey, "timer:") {
 		t.Errorf("data key %q missing timer: prefix", dataKey)
-	}
-}
-
-func TestOnceExtendData(t *testing.T) {
-	taskTimes := []time.Time{
-		time.Now().Add(10 * time.Second),
-		time.Now().Add(5 * time.Second),
-		time.Now().Add(15 * time.Second),
-	}
-
-	ed := extendData{
-		TaskTimes: taskTimes,
-		Data:      "test data",
-		RunCount:  0,
-		JobType:   jobTypeOnce,
-	}
-
-	if len(ed.TaskTimes) != 3 {
-		t.Errorf("expected 3 task times, got %d", len(ed.TaskTimes))
-	}
-	if ed.Data != "test data" {
-		t.Errorf("unexpected data: %v", ed.Data)
-	}
-	if ed.RunCount != 0 {
-		t.Errorf("unexpected runCount: %d", ed.RunCount)
-	}
-}
-
-func TestOnceSaveValidation(t *testing.T) {
-	var once Once
-
-	once = Once{keyPrefix: "test_app", keySeparator: "[:]"}
-
-	if once.keySeparator != "[:]" {
-		t.Errorf("unexpected keySeparator: %s", once.keySeparator)
-	}
-	if once.keyPrefix != "test_app" {
-		t.Errorf("unexpected keyPrefix: %s", once.keyPrefix)
 	}
 }
 
@@ -155,7 +115,6 @@ func TestInitOnce_NilRedis(t *testing.T) {
 
 func TestInitOnce_NilCallback(t *testing.T) {
 	ctx := context.Background()
-	// nil worker callback should be rejected before redis check
 	_, err := InitOnce(ctx, nil, "test", nil)
 	if err == nil {
 		t.Error("expected error for nil callback")
@@ -212,15 +171,14 @@ func TestClusterErrorVariables(t *testing.T) {
 }
 
 func TestOnceKeySeparator(t *testing.T) {
-	// buildRedisKey 使用 keySeparator
-	o := &Once{keySeparator: "[:]"}
-	key := o.buildRedisKey("normal", "task_1")
+	// keys.Task 使用 keySeparator
+
+	key := keys.Task("normal", "task_1")
 	if key != "normal[:]task_1" {
 		t.Errorf("unexpected key: %s", key)
 	}
 
-	// parseRedisKey
-	tp, id, err := o.parseRedisKey(key)
+	tp, id, err := keys.ParseTask(key)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -228,18 +186,17 @@ func TestOnceKeySeparator(t *testing.T) {
 		t.Errorf("unexpected parse result: %s, %s", tp, id)
 	}
 
-	// custom separator
-	o = &Once{keySeparator: ":"}
-	key = o.buildRedisKey("urgent", "id123")
-	if key != "urgent:id123" {
-		t.Errorf("unexpected key with custom separator: %s", key)
+	key = keys.Task("urgent", "id[:]123")
+	_, id, err = keys.ParseTask(key)
+	if err != nil || id != "id[:]123" {
+		t.Fatal(id, err)
 	}
 }
 
 func TestOnceSanitizedKeyPrefix(t *testing.T) {
-	// 模拟 sanitizeKeyPrefix 对 Once key 的影响
+	// 模拟 keys.SanitizePrefix 对 Once key 的影响
 	raw := "app{v1}"
-	sanitized := sanitizeKeyPrefix(raw)
+	sanitized := keys.SanitizePrefix(raw)
 	if sanitized != "app_v1_" {
 		t.Errorf("unexpected sanitized prefix: %s", sanitized)
 	}

@@ -35,19 +35,17 @@ type Leader struct {
 	leaderKey        string          // 上报当前的Leader
 	leaderResetChan  chan (struct{}) // 快速抢占Leader位置
 
-	redis  redis.UniversalClient // redis
+	redis  redis.UniversalClient
 	logger logger.Logger
 
 	priority *priority.Priority // 全局优先级
 	wg       sync.WaitGroup
 
-	instanceId string // 实例ID
+	instanceID string // 实例ID
 }
 
 // leader负责选举
-
 func InitLeader(ctx context.Context, ref redis.UniversalClient, keyPrefix string, opts ...Option) (*Leader, error) {
-
 	if ref == nil {
 		return nil, errors.New("redis is nil")
 	}
@@ -63,7 +61,7 @@ func InitLeader(ctx context.Context, ref redis.UniversalClient, keyPrefix string
 		leaderUniLockKey: fmt.Sprintf("timer:{%s}:leader_lock_%s", keyPrefix, op.source),
 		leaderKey:        fmt.Sprintf("timer:{%s}:leader_%s", keyPrefix, op.source),
 		priority:         op.priority,
-		instanceId:       op.instanceId,
+		instanceID:       op.instanceID,
 		logger:           op.logger,
 		leaderResetChan:  make(chan struct{}, 1), // 非阻塞
 	}
@@ -71,7 +69,7 @@ func InitLeader(ctx context.Context, ref redis.UniversalClient, keyPrefix string
 	l.wg.Add(1)
 	go l.leaderElection()
 
-	l.logger.Infof(l.ctx, "InitLeader InstanceId %s lockKey:%s leaderKey:%s", l.instanceId, l.leaderUniLockKey, l.leaderKey)
+	l.logger.Infof(l.ctx, "InitLeader InstanceId %s lockKey:%s leaderKey:%s", l.instanceID, l.leaderUniLockKey, l.leaderKey)
 
 	return l, nil
 }
@@ -106,7 +104,6 @@ func (l *Leader) leaderElection() {
 
 // 成为领导
 func (l *Leader) getLeaderLock() error {
-
 	// 非当前优先级不用抢leader
 	if l.priority != nil && !l.priority.IsLatest(l.ctx) {
 		return nil
@@ -141,7 +138,7 @@ func (l *Leader) getLeaderLock() error {
 	l.leaderLock.Unlock()
 
 	// 上报当前的Leader实例
-	l.redis.Set(l.ctx, l.leaderKey, l.instanceId, time.Hour*24)
+	l.redis.Set(l.ctx, l.leaderKey, l.instanceID, time.Hour*24)
 
 	l.logger.Infof(l.ctx, "getLeaderLock Instance %s became leader", lock.GetValue())
 
@@ -184,7 +181,6 @@ func (l *Leader) getLeaderLock() error {
 	}()
 
 	return nil
-
 }
 
 // 阻塞直到失去 Leader 锁
@@ -215,13 +211,13 @@ func (l *Leader) waitLeaderLost(ctx context.Context, lock *lockx.GlobalLock) {
 }
 
 // isCurrentLeader 检查当前实例是否是leader
-func (c *Leader) IsLeader() bool {
-	c.leaderLock.RLock()
-	defer c.leaderLock.RUnlock()
-	return c.isLeader
+func (l *Leader) IsLeader() bool {
+	l.leaderLock.RLock()
+	defer l.leaderLock.RUnlock()
+	return l.isLeader
 }
 
-// Lease returns the Redis lock key and current term for atomic ownership checks.
+// Lease 返回选主锁键和任期令牌，供脚本原子校验。
 func (l *Leader) Lease() (string, string) {
 	l.leaderLock.RLock()
 	defer l.leaderLock.RUnlock()

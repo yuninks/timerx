@@ -1,0 +1,725 @@
+{
+  "Config": {
+    "Addr": "127.0.0.1:26488",
+    "Mode": "once",
+    "Tasks": 10000,
+    "Rate": 1000,
+    "Instances": 1,
+    "Shards": 1,
+    "Workers": 100,
+    "Batch": 100,
+    "Writers": 16,
+    "Lead": 3000000000,
+    "Work": 10000000,
+    "Tick": 20000000,
+    "Timeout": 60000000000,
+    "Keep": false
+  },
+  "Prefix": "bench-2afb2e90-dda8-4f08-b306-cdc4a96e83cb",
+  "GoVersion": "go1.27.1",
+  "DueAt": "2026-12-17T02:37:49Z",
+  "Registered": 10000,
+  "Completed": 10000,
+  "Missing": 0,
+  "Duplicates": 0,
+  "Unexpected": 0,
+  "Early": 0,
+  "Cancelled": 0,
+  "PeakActive": 21,
+  "PerInstance": [
+    10000
+  ],
+  "ElectionEvents": 1,
+  "LogErrors": 0,
+  "SetupMS": 210.682089,
+  "FinishMS": 10024.475896,
+  "Throughput": 997.5583864678885,
+  "StartDelayMS": {
+    "P50": 14.189182,
+    "P95": 20.086831,
+    "P99": 20.84338,
+    "Max": 21.956852
+  },
+  "EndDelayMS": {
+    "P50": 24.52159,
+    "P95": 30.501758,
+    "P99": 31.463298,
+    "Max": 32.382431
+  },
+  "PeakBacklog": 12,
+  "Remaining": 0,
+  "Samples": [
+    {
+      "ElapsedMS": 1,
+      "Due": 2,
+      "Ready": 0,
+      "Completed": 0
+    },
+    {
+      "ElapsedMS": 101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 72
+    },
+    {
+      "ElapsedMS": 201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 171
+    },
+    {
+      "ElapsedMS": 301,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 272
+    },
+    {
+      "ElapsedMS": 402,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 374
+    },
+    {
+      "ElapsedMS": 502,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 474
+    },
+    {
+      "ElapsedMS": 601,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 572
+    },
+    {
+      "ElapsedMS": 701,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 671
+    },
+    {
+      "ElapsedMS": 801,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 772
+    },
+    {
+      "ElapsedMS": 901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 871
+    },
+    {
+      "ElapsedMS": 1002,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 974
+    },
+    {
+      "ElapsedMS": 1101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 1071
+    },
+    {
+      "ElapsedMS": 1201,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 1171
+    },
+    {
+      "ElapsedMS": 1301,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 1272
+    },
+    {
+      "ElapsedMS": 1402,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 1375
+    },
+    {
+      "ElapsedMS": 1501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 1473
+    },
+    {
+      "ElapsedMS": 1601,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 1573
+    },
+    {
+      "ElapsedMS": 1701,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 1672
+    },
+    {
+      "ElapsedMS": 1801,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 1773
+    },
+    {
+      "ElapsedMS": 1901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 1871
+    },
+    {
+      "ElapsedMS": 2001,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 1971
+    },
+    {
+      "ElapsedMS": 2101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2073
+    },
+    {
+      "ElapsedMS": 2201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2172
+    },
+    {
+      "ElapsedMS": 2301,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 2271
+    },
+    {
+      "ElapsedMS": 2401,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2371
+    },
+    {
+      "ElapsedMS": 2501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2472
+    },
+    {
+      "ElapsedMS": 2601,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2575
+    },
+    {
+      "ElapsedMS": 2701,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2671
+    },
+    {
+      "ElapsedMS": 2801,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2771
+    },
+    {
+      "ElapsedMS": 2901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 2873
+    },
+    {
+      "ElapsedMS": 3002,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 2973
+    },
+    {
+      "ElapsedMS": 3101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3071
+    },
+    {
+      "ElapsedMS": 3201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3171
+    },
+    {
+      "ElapsedMS": 3301,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3272
+    },
+    {
+      "ElapsedMS": 3401,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3374
+    },
+    {
+      "ElapsedMS": 3501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3473
+    },
+    {
+      "ElapsedMS": 3601,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3575
+    },
+    {
+      "ElapsedMS": 3701,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 3671
+    },
+    {
+      "ElapsedMS": 3802,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 3776
+    },
+    {
+      "ElapsedMS": 3901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3872
+    },
+    {
+      "ElapsedMS": 4001,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 3973
+    },
+    {
+      "ElapsedMS": 4101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 4074
+    },
+    {
+      "ElapsedMS": 4201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 4172
+    },
+    {
+      "ElapsedMS": 4301,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 4271
+    },
+    {
+      "ElapsedMS": 4402,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 4371
+    },
+    {
+      "ElapsedMS": 4501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 4473
+    },
+    {
+      "ElapsedMS": 4601,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 4574
+    },
+    {
+      "ElapsedMS": 4701,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 4671
+    },
+    {
+      "ElapsedMS": 4801,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 4772
+    },
+    {
+      "ElapsedMS": 4901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 4871
+    },
+    {
+      "ElapsedMS": 5001,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 4971
+    },
+    {
+      "ElapsedMS": 5101,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 5071
+    },
+    {
+      "ElapsedMS": 5201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5173
+    },
+    {
+      "ElapsedMS": 5301,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5273
+    },
+    {
+      "ElapsedMS": 5401,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5374
+    },
+    {
+      "ElapsedMS": 5501,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 5471
+    },
+    {
+      "ElapsedMS": 5602,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 5573
+    },
+    {
+      "ElapsedMS": 5701,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5672
+    },
+    {
+      "ElapsedMS": 5801,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5772
+    },
+    {
+      "ElapsedMS": 5901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5873
+    },
+    {
+      "ElapsedMS": 6001,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 5973
+    },
+    {
+      "ElapsedMS": 6101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 6071
+    },
+    {
+      "ElapsedMS": 6201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 6172
+    },
+    {
+      "ElapsedMS": 6302,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 6274
+    },
+    {
+      "ElapsedMS": 6401,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 6371
+    },
+    {
+      "ElapsedMS": 6501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 6473
+    },
+    {
+      "ElapsedMS": 6602,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 6572
+    },
+    {
+      "ElapsedMS": 6701,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 6673
+    },
+    {
+      "ElapsedMS": 6801,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 6772
+    },
+    {
+      "ElapsedMS": 6901,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 6871
+    },
+    {
+      "ElapsedMS": 7001,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 6973
+    },
+    {
+      "ElapsedMS": 7101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7071
+    },
+    {
+      "ElapsedMS": 7201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7175
+    },
+    {
+      "ElapsedMS": 7301,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7274
+    },
+    {
+      "ElapsedMS": 7401,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7372
+    },
+    {
+      "ElapsedMS": 7501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7472
+    },
+    {
+      "ElapsedMS": 7601,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7574
+    },
+    {
+      "ElapsedMS": 7702,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 7674
+    },
+    {
+      "ElapsedMS": 7801,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 7772
+    },
+    {
+      "ElapsedMS": 7901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7871
+    },
+    {
+      "ElapsedMS": 8001,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 7974
+    },
+    {
+      "ElapsedMS": 8101,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 8073
+    },
+    {
+      "ElapsedMS": 8201,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 8172
+    },
+    {
+      "ElapsedMS": 8302,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 8274
+    },
+    {
+      "ElapsedMS": 8401,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 8371
+    },
+    {
+      "ElapsedMS": 8501,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 8471
+    },
+    {
+      "ElapsedMS": 8601,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 8571
+    },
+    {
+      "ElapsedMS": 8701,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 8672
+    },
+    {
+      "ElapsedMS": 8801,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 8773
+    },
+    {
+      "ElapsedMS": 8902,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 8873
+    },
+    {
+      "ElapsedMS": 9001,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 8974
+    },
+    {
+      "ElapsedMS": 9102,
+      "Due": 12,
+      "Ready": 0,
+      "Completed": 9074
+    },
+    {
+      "ElapsedMS": 9201,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9175
+    },
+    {
+      "ElapsedMS": 9301,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9272
+    },
+    {
+      "ElapsedMS": 9401,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9373
+    },
+    {
+      "ElapsedMS": 9501,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9471
+    },
+    {
+      "ElapsedMS": 9601,
+      "Due": 10,
+      "Ready": 0,
+      "Completed": 9572
+    },
+    {
+      "ElapsedMS": 9701,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9672
+    },
+    {
+      "ElapsedMS": 9801,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9776
+    },
+    {
+      "ElapsedMS": 9901,
+      "Due": 11,
+      "Ready": 0,
+      "Completed": 9873
+    },
+    {
+      "ElapsedMS": 10001,
+      "Due": 9,
+      "Ready": 0,
+      "Completed": 9971
+    },
+    {
+      "ElapsedMS": 10101,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10201,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10301,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10401,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10501,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10601,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10701,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10802,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 10901,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 11001,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    },
+    {
+      "ElapsedMS": 11102,
+      "Due": 0,
+      "Ready": 0,
+      "Completed": 10000
+    }
+  ]
+}

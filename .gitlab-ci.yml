@@ -1,5 +1,21 @@
 stages:
+  - test
   - deploy
+
+go_test:
+  stage: test
+  image: golang:1.24
+  before_script: []
+  services:
+    - name: redis:7
+      alias: redis
+  variables:
+    TIMERX_TEST_REDIS: "redis:6379"
+    TIMERX_TEST_PASSWORD: ""
+  script:
+    - test -z "$(gofmt -l .)"
+    - go vet ./...
+    - go test -race -count=1 -timeout 5m ./...
 
 before_script:
   - 'which ssh-agent || ( apt-get update -y && apt-get install openssh-client -y )'

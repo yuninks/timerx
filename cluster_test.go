@@ -2,186 +2,47 @@ package timerx_test
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/yuninks/timerx"
+	"github.com/yuninks/timerx/internal/testredis"
 )
 
 func redisInit() *redis.Client {
-	return redis.NewClient(&redis.Options{
-		Addr:     "localhost:6379",
-		Password: "123456",
-		DB:       0,
-	})
+	return redis.NewClient(testredis.Options())
 }
 
-func TestCluster_AddEveryMonth(t *testing.T) {
+func TestClusterRegistration(t *testing.T) {
 	ctx := context.Background()
-	redis := redisInit()
-	defer redis.Close()
-
-	cluster, err := timerx.InitCluster(ctx, redis, "test")
+	client := redisInit()
+	t.Cleanup(func() { client.Close() })
+	c, err := timerx.NewCluster(ctx, client, t.Name())
 	if err != nil {
-		t.Errorf("InitCluster failed, err: %v", err)
-		return
+		t.Fatal(err)
 	}
-	defer cluster.Stop()
-
-	taskId := "testTask"
-	hour := 2
-	minute := 3
-	second := 4
-	callback := func(ctx context.Context, data interface{}) error {
-		// do something
-		fmt.Println("Task executed:", data)
-		return nil
+	t.Cleanup(c.Stop)
+	callback := func(context.Context, any) error { return nil }
+	cases := map[string]func() error{
+		"每月":   func() error { return c.EveryMonth(ctx, "month", 3, 10, 0, 0, callback, nil) },
+		"每周":   func() error { return c.EveryWeek(ctx, "week", time.Monday, 10, 0, 0, callback, nil) },
+		"每天":   func() error { return c.EveryDay(ctx, "day", 10, 0, 0, callback, nil) },
+		"每小时":  func() error { return c.EveryHour(ctx, "hour", 15, 0, callback, nil) },
+		"每分钟":  func() error { return c.EveryMinute(ctx, "minute", 30, callback, nil) },
+		"固定间隔": func() error { return c.EverySpace(ctx, "space", time.Second, callback, nil) },
 	}
-	extendData := "testData"
-
-	err = cluster.EveryMonth(ctx, taskId, 1, hour, minute, second, callback, extendData)
-	if err != nil {
-		t.Errorf("AddEveryMonth failed, err: %v", err)
+	for name, register := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := register(); err != nil {
+				t.Fatal(err)
+			}
+			if err := register(); err != timerx.ErrTaskIdExists {
+				t.Fatalf("重复注册返回 %v", err)
+			}
+		})
 	}
-
-	time.Sleep(time.Second * 10)
-
-	// TODO: verify the job is added to the cluster and can be executed at the specified time
-}
-
-func TestCluster_AddEveryWeek(t *testing.T) {
-	ctx := context.Background()
-	redis := redisInit()
-	defer redis.Close()
-
-	cluster, _ := timerx.InitCluster(ctx, redis, "test")
-
-	taskId := "testTask"
-	week := time.Sunday
-	hour := 2
-	minute := 3
-	second := 4
-	callback := func(ctx context.Context, data interface{}) error {
-		// do something
-		fmt.Println("Task executed:", data)
-		return nil
-	}
-	extendData := "testData"
-
-	err := cluster.EveryWeek(ctx, taskId, week, hour, minute, second, callback, extendData)
-	if err != nil {
-		t.Errorf("AddEveryWeek failed, err: %v", err)
-	}
-
-	// TODO: verify the job is added to the cluster and can be executed at the specified time
-}
-
-func TestCluster_AddEveryDay(t *testing.T) {
-	ctx := context.Background()
-	redis := redisInit()
-	defer redis.Close()
-
-	cluster, _ := timerx.InitCluster(ctx, redis, "test")
-
-	taskId := "testTask"
-	hour := 2
-	minute := 3
-	second := 4
-	callback := func(ctx context.Context, data interface{}) error {
-		// do something
-		fmt.Println("Task executed:", data)
-		return nil
-	}
-	extendData := "testData"
-
-	err := cluster.EveryDay(ctx, taskId, hour, minute, second, callback, extendData)
-	if err != nil {
-		t.Errorf("AddEveryDay failed, err: %v", err)
-	}
-
-	// TODO: verify the job is added to the cluster and can be executed at the specified time
-}
-
-func TestCluster_AddEveryHour(t *testing.T) {
-	ctx := context.Background()
-	redis := redisInit()
-	defer redis.Close()
-
-	cluster, _ := timerx.InitCluster(ctx, redis, "test")
-
-	taskId := "testTask"
-	minute := 3
-	second := 4
-	callback := func(ctx context.Context, data interface{}) error {
-		// do something
-		fmt.Println("Task executed:", data)
-		return nil
-	}
-	extendData := "testData"
-
-	err := cluster.EveryHour(ctx, taskId, minute, second, callback, extendData)
-	if err != nil {
-		t.Errorf("AddEveryHour failed, err: %v", err)
-	}
-
-	// TODO: verify the job is added to the cluster and can be executed at the specified time
-}
-
-func TestCluster_AddEveryMinute(t *testing.T) {
-	ctx := context.Background()
-	redis := redisInit()
-	defer redis.Close()
-
-	cluster, _ := timerx.InitCluster(ctx, redis, "test")
-
-	taskId := "testTask"
-	second := 4
-	callback := func(ctx context.Context, data interface{}) error {
-		// do something
-		fmt.Println("Task executed:", data)
-		return nil
-	}
-	extendData := "testData"
-
-	err := cluster.EveryMinute(ctx, taskId, second, callback, extendData)
-	if err != nil {
-		t.Errorf("AddEveryMinute failed, err: %v", err)
-	}
-
-	// TODO: verify the job is added to the cluster and can be executed at the specified time
-}
-
-func TestCluster_Add(t *testing.T) {
-	fmt.Println("66666")
-	ctx := context.Background()
-	fmt.Println("66666")
-	redis := redisInit()
-	defer redis.Close()
-
-	t.Log("6666")
-
-	cluster, _ := timerx.InitCluster(ctx, redis, "test")
-
-	taskId := "testTask"
-	dur := time.Second
-	callback := func(ctx context.Context, data interface{}) error {
-		// do something
-		fmt.Println("Task executed:", data)
-		return nil
-	}
-	extendData := "testData"
-
-	err := cluster.EverySpace(ctx, taskId, dur, callback, extendData)
-	if err != nil {
-		t.Errorf("Add failed,1 err: %v", err)
-	}
-
-	time.Sleep(time.Second * 20)
-
-	// TODO: verify the job is added to the cluster and can be executed after the specified duration
 }
 
 func TestClusterKeyFormat(t *testing.T) {
@@ -293,14 +154,14 @@ func TestClusterEverySpace_InvalidDuration(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_invalid")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_invalid")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
 	err = cluster.EverySpace(ctx, "testNegative", -1*time.Second,
-		func(ctx context.Context, data interface{}) error { return nil }, nil)
+		func(ctx context.Context, data any) error { return nil }, nil)
 	if err == nil {
 		t.Error("expected error for negative duration")
 	}
@@ -311,13 +172,13 @@ func TestClusterAddDuplicateTaskId(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_dup")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_dup")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
-	callback := func(ctx context.Context, data interface{}) error { return nil }
+	callback := func(ctx context.Context, data any) error { return nil }
 	err = cluster.EveryMinute(ctx, "dup_task", 0, callback, nil)
 	if err != nil {
 		t.Fatalf("first add should succeed: %v", err)
@@ -334,13 +195,13 @@ func TestClusterEveryMonth_InvalidDay(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_inv_day")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_inv_day")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
-	callback := func(ctx context.Context, data interface{}) error { return nil }
+	callback := func(ctx context.Context, data any) error { return nil }
 	err = cluster.EveryMonth(ctx, "test", 32, 0, 0, 0, callback, nil)
 	if err != timerx.ErrMonthDay {
 		t.Errorf("expected ErrMonthDay, got %v", err)
@@ -352,13 +213,13 @@ func TestClusterEveryWeek_InvalidWeekday(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_inv_wd")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_inv_wd")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
-	callback := func(ctx context.Context, data interface{}) error { return nil }
+	callback := func(ctx context.Context, data any) error { return nil }
 	err = cluster.EveryWeek(ctx, "test", 7, 0, 0, 0, callback, nil)
 	if err != timerx.ErrWeekday {
 		t.Errorf("expected ErrWeekday, got %v", err)
@@ -370,13 +231,13 @@ func TestClusterEveryDay_InvalidHour(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_inv_h")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_inv_h")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
-	callback := func(ctx context.Context, data interface{}) error { return nil }
+	callback := func(ctx context.Context, data any) error { return nil }
 	err = cluster.EveryDay(ctx, "test", 24, 0, 0, callback, nil)
 	if err != timerx.ErrHour {
 		t.Errorf("expected ErrHour, got %v", err)
@@ -388,13 +249,13 @@ func TestClusterEveryHour_InvalidMinute(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_inv_m")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_inv_m")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
-	callback := func(ctx context.Context, data interface{}) error { return nil }
+	callback := func(ctx context.Context, data any) error { return nil }
 	err = cluster.EveryHour(ctx, "test", 60, 0, callback, nil)
 	if err != timerx.ErrMinute {
 		t.Errorf("expected ErrMinute, got %v", err)
@@ -406,13 +267,13 @@ func TestClusterEveryMinute_InvalidSecond(t *testing.T) {
 	redis := redisInit()
 	defer redis.Close()
 
-	cluster, err := timerx.InitCluster(ctx, redis, "test_inv_s")
+	cluster, err := timerx.NewCluster(ctx, redis, "test_inv_s")
 	if err != nil {
-		t.Skipf("redis not available: %v", err)
+		t.Fatal(err)
 	}
 	defer cluster.Stop()
 
-	callback := func(ctx context.Context, data interface{}) error { return nil }
+	callback := func(ctx context.Context, data any) error { return nil }
 	err = cluster.EveryMinute(ctx, "test", 60, callback, nil)
 	if err != timerx.ErrSecond {
 		t.Errorf("expected ErrSecond, got %v", err)

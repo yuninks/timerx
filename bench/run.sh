@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the repository root against dedicated, disposable Redis servers.
+# 在仓库根目录运行，使用独立的临时 Redis 实例。
 set -eu
 : "${SINGLE:?specify a dedicated standalone Redis address}"
 : "${CLUSTER:?specify three comma-separated cluster seeds}"

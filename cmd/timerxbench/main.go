@@ -29,11 +29,13 @@ type config struct {
 }
 
 type quantiles struct{ P50, P95, P99, Max float64 }
+
 type sample struct {
 	ElapsedMS  int64
 	Due, Ready int64
 	Completed  int
 }
+
 type report struct {
 	Config                         config
 	Prefix, GoVersion              string
@@ -49,6 +51,7 @@ type report struct {
 	PeakBacklog, Remaining         int64
 	Samples                        []sample
 }
+
 type tracker struct {
 	mu              sync.Mutex
 	report          *report
@@ -60,6 +63,7 @@ type tracker struct {
 }
 
 func (t *tracker) Infof(context.Context, string, ...any) {}
+
 func (t *tracker) Errorf(ctx context.Context, f string, v ...any) {
 	if strings.HasPrefix(f, "getLeaderLock lock.Lock err:") && len(v) == 1 {
 		if e, ok := v[0].(error); ok && (errors.Is(e, redis.Nil) || errors.Is(e, context.Canceled) && ctx.Err() != nil) {
@@ -71,13 +75,16 @@ func (t *tracker) Errorf(ctx context.Context, f string, v ...any) {
 		fmt.Fprintf(os.Stderr, f+"\n", v...)
 	}
 }
+
 func (c config) offset(i int) time.Duration {
 	if c.Rate == 0 {
 		return 0
 	}
 	return time.Duration(int64(i)*1000/int64(c.Rate)) * time.Millisecond
 }
+
 func ms(d time.Duration) float64 { return float64(d) / 1e6 }
+
 func stats(a []float64) quantiles {
 	if len(a) == 0 {
 		return quantiles{}
@@ -96,6 +103,7 @@ func (w consumer) Worker(ctx context.Context, _ timerx.OnceTaskType, id string, 
 	w.execute(ctx, id)
 	return nil
 }
+
 func (w consumer) execute(ctx context.Context, id string) {
 	started := time.Now()
 	t := w.t
@@ -241,8 +249,7 @@ func observe(ctx context.Context, db redis.UniversalClient, t *tracker) error {
 	if err := setup(ctx, db, t, &all); err != nil {
 		return err
 	}
-	// Require a fully populated schedule before timing. A late preload would
-	// confound producer throughput with the cost of dispatch.
+	// 计时前须完成预加载，避免写入耗时干扰调度结果。
 	for {
 		if time.Now().After(r.DueAt) {
 			return errors.New("preload missed due time; increase -lead")
@@ -303,8 +310,7 @@ func observe(ctx context.Context, db redis.UniversalClient, t *tracker) error {
 	}
 }
 
-// Only operate on this run's random namespace. Inspect all masters, including
-// per-instance receipts left behind by a failed ACK.
+// 仅检查此次运行的随机命名空间，遍历全部主节点并核对残留凭据。
 func inspect(ctx context.Context, db redis.UniversalClient, r *report) error {
 	var remaining atomic.Int64
 	scan := func(ctx context.Context, node *redis.Client) error {
@@ -359,11 +365,31 @@ func inspect(ctx context.Context, db redis.UniversalClient, r *report) error {
 	return err
 }
 
-func run(c config) (*report, error) {
-	if c.Tasks < 1 || c.Tasks > 10000000 || c.Writers < 1 || c.Instances < 1 || c.Batch < 1 || c.Workers < 1 || c.Shards < 1 || c.Rate < 0 || c.Work < 0 || c.Timeout <= 0 || c.Lead <= 0 || c.Tick < time.Millisecond || c.Addr == "" ||
-		(c.Mode != "once" && c.Mode != "cluster") || c.Mode == "cluster" && (c.Rate != 0 || c.Lead+c.Timeout >= 59*time.Minute) {
-		return nil, errors.New("invalid configuration; cluster mode requires rate=0 and lead+timeout <59m")
+func (c config) validate() error {
+	switch {
+	case c.Tasks < 1 || c.Tasks > 10_000_000:
+		return errors.New("任务数应在 1 到 10000000 之间")
+	case c.Writers < 1 || c.Instances < 1 || c.Batch < 1 || c.Workers < 1 || c.Shards < 1:
+		return errors.New("写入并发、实例数、批量大小、工作协程数和分片数都必须为正")
+	case c.Rate < 0 || c.Work < 0:
+		return errors.New("投递速率和回调耗时不能为负")
+	case c.Timeout <= 0 || c.Lead <= 0 || c.Tick < time.Millisecond:
+		return errors.New("超时和预留时间必须为正，调度间隔至少为 1ms")
+	case c.Addr == "":
+		return errors.New("缺少 Redis 地址")
+	case c.Mode != "once" && c.Mode != "cluster":
+		return errors.New("模式必须为 once 或 cluster")
+	case c.Mode == "cluster" && (c.Rate != 0 || c.Lead+c.Timeout >= 59*time.Minute):
+		return errors.New("cluster 模式要求 rate=0 且 lead+timeout 小于 59 分钟")
 	}
+	return nil
+}
+
+func run(c config) (*report, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+
 	ctx := context.Background()
 	db := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: strings.Split(c.Addr, ","), Password: os.Getenv("TIMERXBENCH_PASSWORD"), PoolSize: max(32, c.Instances*c.Shards+16)})
 	defer db.Close()

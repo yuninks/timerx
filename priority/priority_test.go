@@ -4,62 +4,45 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/yuninks/timerx/logger"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/yuninks/timerx/internal/testredis"
+	"github.com/yuninks/timerx/logger"
 )
 
-func getRedis() *redis.Client {
-	client := redis.NewClient(&redis.Options{
-		Addr:     "127.0.0.1" + ":" + "6379",
-		Password: "123456", // no password set
-		DB:       0,        // use default DB
-	})
-	if client == nil {
-		panic("redis init error")
+func getRedis(t *testing.T) *redis.Client {
+	t.Helper()
+	client := redis.NewClient(testredis.Options())
+	t.Cleanup(func() { client.Close() })
+	if err := client.Ping(context.Background()).Err(); err != nil {
+		t.Skip(err)
 	}
 	return client
 }
 
 func TestPriority(t *testing.T) {
-	re := getRedis()
 	ctx := context.Background()
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	fmt.Println("ff")
-
-	go func() {
-		time.Sleep(time.Second * 5)
-
-		ctx, cancel := context.WithCancel(ctx)
-
-		pro, _ := InitPriority(ctx, re, "test", 10, WithUpdateInterval(time.Second*1))
-
-		for i := 0; i < 10; i++ {
-			bb := pro.IsLatest(ctx)
-			fmt.Println("cc:", bb)
-			time.Sleep(time.Second)
-		}
-
-		cancel()
-	}()
-
-	pro, _ := InitPriority(ctx, re, "test", 0, WithUpdateInterval(time.Second*1))
-
-	for i := 0; i < 25; i++ {
-		bb := pro.IsLatest(ctx)
-		fmt.Println("bb:", bb)
-		time.Sleep(time.Second)
+	client := getRedis(t)
+	prefix := fmt.Sprintf("priority-test-%d", time.Now().UnixNano())
+	low, err := InitPriority(ctx, client, prefix, 1, WithUpdateInterval(100*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
 	}
-
+	defer client.Del(ctx, low.redisKey)
+	defer low.Close()
+	high, err := InitPriority(ctx, client, prefix, 10, WithUpdateInterval(100*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer high.Close()
+	assert.Eventually(t, func() bool {
+		return high.IsLatest(ctx) && !low.IsLatest(ctx)
+	}, 5*time.Second, 50*time.Millisecond)
 }
 
 // MockRedisClient 模拟Redis客户端
@@ -68,7 +51,7 @@ type MockRedisClient struct {
 	mock.Mock
 }
 
-func (m *MockRedisClient) Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd {
+func (m *MockRedisClient) Eval(ctx context.Context, script string, keys []string, args ...any) *redis.Cmd {
 	arguments := m.Called(ctx, script, keys, args)
 	return arguments.Get(0).(*redis.Cmd)
 }
@@ -78,7 +61,7 @@ func (m *MockRedisClient) Get(ctx context.Context, key string) *redis.StringCmd 
 	return arguments.Get(0).(*redis.StringCmd)
 }
 
-func (m *MockRedisClient) Set(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.StatusCmd {
+func (m *MockRedisClient) Set(ctx context.Context, key string, value any, expiration time.Duration) *redis.StatusCmd {
 	arguments := m.Called(ctx, key, value, expiration)
 	return arguments.Get(0).(*redis.StatusCmd)
 }
@@ -87,7 +70,13 @@ func TestInitPriority(t *testing.T) {
 	ctx := context.Background()
 
 	// 测试正常初始化
-	priority, _ := InitPriority(ctx, getRedis(), "test", 100)
+	client := getRedis(t)
+	priority, err := InitPriority(ctx, client, t.Name(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Del(ctx, priority.redisKey)
+	defer priority.Close()
 	assert.NotNil(t, priority)
 	assert.Equal(t, int64(100), priority.priority)
 }
@@ -95,7 +84,7 @@ func TestInitPriority(t *testing.T) {
 func TestSetPriorityScenarios(t *testing.T) {
 	testCases := []struct {
 		name           string
-		currentRedis   interface{}
+		currentRedis   any
 		newPriority    int64
 		expectedStatus string
 		expectedValue  int64
@@ -111,43 +100,46 @@ func TestSetPriorityScenarios(t *testing.T) {
 			name:           "更新更高优先级",
 			currentRedis:   "50", // Redis中存在较低优先级
 			newPriority:    100,
-			expectedStatus: "UPDATED",
+			expectedStatus: "RESET",
 			expectedValue:  100,
 		},
 		{
 			name:           "保持相同优先级",
 			currentRedis:   "100", // Redis中存在相同优先级
 			newPriority:    100,
-			expectedStatus: "EXTENDED",
+			expectedStatus: "UPDATE",
 			expectedValue:  100,
 		},
 		{
 			name:           "忽略较低优先级",
 			currentRedis:   "150", // Redis中存在更高优先级
 			newPriority:    100,
-			expectedStatus: "IGNORED",
+			expectedStatus: "NOAUCH",
 			expectedValue:  150,
 		},
 	}
 
 	ctx := context.Background()
 
-	redisConn := getRedis()
-	// 删除Key (new key format with hash tag)
-	redisConn.Del(ctx, "timer:{test22}:priority_")
-
+	client := getRedis(t)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-
-			priority, _ := InitPriority(ctx, redisConn, "test22", tc.newPriority)
-			defer priority.Close()
-
-			time.Sleep(time.Second * 1)
-
-			_, err := priority.setPriority()
-
+			// 直接调用脚本，避免后台刷新在断言前改变当前优先级。
+			p := &Priority{redis: client, redisKey: "timer:{" + t.Name() + "}:priority_", ctx: ctx, priority: tc.newPriority, expireTime: time.Minute, logger: logger.NewLogger()}
+			defer client.Del(ctx, p.redisKey)
+			if tc.currentRedis != nil {
+				if err := client.Set(ctx, p.redisKey, tc.currentRedis, time.Minute).Err(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := client.Del(ctx, p.redisKey).Err(); err != nil {
+				t.Fatal(err)
+			}
+			status, err := p.setPriority()
 			assert.NoError(t, err)
-			// assert.Equal(t, tc.expectedStatus, sta)
+			assert.Equal(t, tc.expectedStatus, status)
+			value, err := p.getCurrentPriority()
+			assert.NoError(t, err)
+			assert.Equal(t, tc.expectedValue, value)
 		})
 	}
 }
@@ -156,10 +148,14 @@ func TestSetPriorityScenarios(t *testing.T) {
 func TestConcurrentAccess(t *testing.T) {
 	ctx := context.Background()
 
-	priority, _ := InitPriority(ctx, getRedis(), "testacc", 100)
-
-	time.Sleep(time.Second * 1)
-
+	client := getRedis(t)
+	priority, err := InitPriority(ctx, client, t.Name(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Del(ctx, priority.redisKey)
+	defer priority.Close()
+	assert.Eventually(t, func() bool { return priority.IsLatest(ctx) }, 5*time.Second, 50*time.Millisecond)
 	// 并发读取IsLatest
 	var wg sync.WaitGroup
 	results := make(chan bool, 100)
@@ -178,7 +174,7 @@ func TestConcurrentAccess(t *testing.T) {
 	// 所有结果应该相同
 	firstResult := <-results
 	for result := range results {
-		t.Log(result)
+
 		assert.Equal(t, firstResult, result)
 	}
 }

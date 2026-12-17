@@ -9,14 +9,13 @@ import (
 
 type Options struct {
 	logger     logger.Logger      // 日志
-	instanceId string             // 实例ID
+	instanceID string             // 实例ID
 	priority   *priority.Priority // 全局优先级
-	leader     *leader.Leader     // Leader
-	source     string             // 来源服务
+	leader     *leader.Leader
+	source     string // 来源服务
 }
 
 func defaultOptions() Options {
-
 	u, err := uuid.NewV7()
 	if err != nil {
 		u = uuid.New()
@@ -24,7 +23,7 @@ func defaultOptions() Options {
 
 	return Options{
 		logger:     logger.NewLogger(),
-		instanceId: u.String(),
+		instanceID: u.String(),
 	}
 }
 
@@ -56,9 +55,9 @@ func WithLeader(l *leader.Leader) Option {
 	}
 }
 
-func WithInstanceId(instanceId string) Option {
+func WithInstanceId(instanceID string) Option {
 	return func(o *Options) {
-		o.instanceId = instanceId
+		o.instanceID = instanceID
 	}
 }
 

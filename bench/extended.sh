@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two longer standalone scenarios; do not overlap the default suite.
+# 两组较长的单机测试，与默认测试错开执行。
 set -eu
 : "${SINGLE:?specify a dedicated standalone Redis address}"
 out=${OUT:-bench/extended-$(date +%Y%m%d-%H%M%S)}

@@ -162,19 +162,16 @@ func TestWithLocation(t *testing.T) {
 }
 
 func TestWithCronParserOptions(t *testing.T) {
-	// WithCronParserSecond
 	o := newOptions(WithCronParserSecond())
 	if o.cronParser == nil {
 		t.Error("cronParser should not be nil after WithCronParserSecond")
 	}
 
-	// WithCronParserLinux
 	o = newOptions(WithCronParserLinux())
 	if o.cronParser == nil {
 		t.Error("cronParser should not be nil after WithCronParserLinux")
 	}
 
-	// WithCronParserDescriptor
 	o = newOptions(WithCronParserDescriptor())
 	if o.cronParser == nil {
 		t.Error("cronParser should not be nil after WithCronParserDescriptor")

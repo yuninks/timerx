@@ -4,21 +4,15 @@ package timerx
 
 import (
 	"context"
-	"fmt"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"github.com/yuninks/timerx/logger"
 )
 
-// 简单定时器
-// 1. 这个定时器的作用范围是本机
-// 2. 适用简单的时间间隔定时任务
-
+// Single 在当前进程内调度周期任务。
 type Single struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -27,18 +21,16 @@ type Single struct {
 	nextTime    time.Time
 	nextTimeMux sync.RWMutex
 	wg          sync.WaitGroup
-	workerList  sync.Map      // 任务列表，key为taskId，value为worker
-	timerIndex  int64         // 任务索引，用于生成taskId
+	registry    sync.Map      // 按索引保存已注册任务
+	timerIndex  int64         // 最后分配的任务索引
 	stopChan    chan struct{} // 停止信号
-	stopOnce    sync.Once     //
-	hasRun      sync.Map      // 记录已经执行的任务，key为taskId，value为执行时间
+	stopOnce    sync.Once
+	hasRun      sync.Map      // 按任务 ID 和计划时间记录执行时间
 	timeout     time.Duration // 单次任务超时时间
 	cronParser  *cron.Parser  // cron表达式解析器
 }
 
-// 定时器类
-// @param ctx context.Context 上下文
-// @param opts ...Option 配置项
+// InitSingle 创建并启动本机定时器。
 func InitSingle(ctx context.Context, opts ...Option) *Single {
 	op := newOptions(opts...)
 	ctx, cancel := context.WithCancel(ctx)
@@ -59,308 +51,234 @@ func InitSingle(ctx context.Context, opts ...Option) *Single {
 	return sin
 }
 
-func (l *Single) startDaemon() {
+func (s *Single) startDaemon() {
+	s.wg.Add(1)
+	go s.timerLoop()
 
-	l.wg.Add(1)
-	go l.timerLoop()
-
-	l.wg.Add(1)
-	go l.cleanupLoop()
-
+	s.wg.Add(1)
+	go s.cleanupLoop()
 }
 
-// 停止所有定时任务
-func (l *Single) Stop() {
-	l.stopOnce.Do(l.stop)
+// Stop 停止本机调度循环。
+func (s *Single) Stop() {
+	s.stopOnce.Do(s.stop)
 }
 
-func (l *Single) stop() {
-	close(l.stopChan)
+func (s *Single) stop() {
+	close(s.stopChan)
 
-	if l.cancel != nil {
-		l.cancel()
+	if s.cancel != nil {
+		s.cancel()
 	}
 
-	l.wg.Wait()
-	l.logger.Infof(l.ctx, "timer single: stopped")
+	s.wg.Wait()
+	s.logger.Infof(s.ctx, "timer single: stopped")
 }
 
-// 获取任务数量
-func (l *Single) TaskCount() int {
+// TaskCount 返回已注册的任务数量。
+func (s *Single) TaskCount() int {
 	count := 0
-	l.workerList.Range(func(k, v interface{}) bool {
+	s.registry.Range(func(k, v any) bool {
 		count++
 		return true
 	})
 	return count
 }
 
-func (l *Single) MaxIndex() int64 {
-	return atomic.LoadInt64(&l.timerIndex) + 1
+// MaxIndex 返回下一个待分配的索引。
+func (s *Single) MaxIndex() int64 {
+	return atomic.LoadInt64(&s.timerIndex) + 1
 }
 
-// 定时器主循环
-func (l *Single) timerLoop() {
-	defer l.wg.Done()
-
-	ticker := time.NewTicker(100 * time.Millisecond) // 提高精度到100ms
-	defer ticker.Stop()
-
-	for {
-		select {
-		case t := <-ticker.C:
-			l.nextTimeMux.RLock()
-			nextTime := l.nextTime
-			l.nextTimeMux.RUnlock()
-
-			if t.Before(nextTime) {
-				continue
-			}
-
-			l.iterator(l.ctx)
-
-		case <-l.ctx.Done():
-			l.logger.Infof(l.ctx, "timer: context cancelled, stopping timer loop")
-			return
-		case <-l.stopChan:
-			l.logger.Infof(l.ctx, "timer: received stop signal, stopping timer loop")
-			return
-		}
-	}
-}
-
-// 清理循环
-func (s *Single) cleanupLoop() {
-	defer s.wg.Done()
-
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ticker.C:
-			now := time.Now()
-			cleanupTime := now.Add(-2 * time.Minute) // 清理2分钟前的记录
-
-			s.hasRun.Range(func(k, v any) bool {
-				t, ok := v.(time.Time)
-				if !ok || t.Before(cleanupTime) {
-					s.hasRun.Delete(k)
-				}
-				return true
-			})
-
-		case <-s.ctx.Done():
-			s.logger.Infof(s.ctx, "timer: context cancelled, stopping cleanup loop")
-			return
-		case <-s.stopChan:
-			s.logger.Infof(s.ctx, "timer: received stop signal, stopping cleanup loop")
-			return
-		}
-	}
-}
-
-// 每月执行一次
-// @param ctx 上下文
-// @param taskId 任务ID
-// @param day 每月的几号
-// @param hour 小时
-// @param minute 分钟
-// @param second 秒
-// @param callback 回调函数
-// @param extendData 扩展数据
-// @return error
-func (c *Single) EveryMonth(ctx context.Context, taskId string, day int, hour int, minute int, second int, callback func(ctx context.Context, extendData interface{}) error, extendData interface{}) (int64, error) {
-
-	// nowTime := time.Now().In(c.location)
+// EveryMonth 按月注册任务。
+func (s *Single) EveryMonth(
+	ctx context.Context, taskID string, day, hour, minute, second int,
+	callback func(context.Context, any) error, extendData any,
+) (int64, error) {
 
 	jobData := JobData{
 		JobType: JobTypeEveryMonth,
-		TaskId:  taskId,
-		// CreateTime: nowTime,
-		Day:    day,
-		Hour:   hour,
-		Minute: minute,
-		Second: second,
+		TaskId:  taskID,
+		Day:     day,
+		Hour:    hour,
+		Minute:  minute,
+		Second:  second,
 	}
 
-	return c.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-// 每周执行一次
-// @param ctx context.Context 上下文
-// @param taskId string 任务ID
-// @param week time.Weekday 周
-// @param hour int 小时
-// @param minute int 分钟
-// @param second int 秒
-func (c *Single) EveryWeek(ctx context.Context, taskId string, week time.Weekday, hour int, minute int, second int, callback func(ctx context.Context, extendData interface{}) error, extendData interface{}) (int64, error) {
-	// nowTime := time.Now().In(c.location)
-
+// EveryWeek 按星期和时刻注册任务。
+func (s *Single) EveryWeek(
+	ctx context.Context, taskID string, week time.Weekday, hour, minute, second int,
+	callback func(context.Context, any) error, extendData any,
+) (int64, error) {
 	jobData := JobData{
 		JobType: JobTypeEveryWeek,
-		TaskId:  taskId,
-		// CreateTime: nowTime,
+		TaskId:  taskID,
 		Weekday: week,
 		Hour:    hour,
 		Minute:  minute,
 		Second:  second,
 	}
 
-	return c.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-// 每天执行一次
-func (c *Single) EveryDay(ctx context.Context, taskId string, hour int, minute int, second int, callback func(ctx context.Context, extendData interface{}) error, extendData interface{}) (int64, error) {
-	// nowTime := time.Now().In(c.location)
-
+// EveryDay 按每天的指定时刻注册任务。
+func (s *Single) EveryDay(
+	ctx context.Context, taskID string, hour, minute, second int,
+	callback func(context.Context, any) error, extendData any,
+) (int64, error) {
 	jobData := JobData{
 		JobType: JobTypeEveryDay,
-		TaskId:  taskId,
-		// CreateTime: nowTime,
-		Hour:   hour,
-		Minute: minute,
-		Second: second,
+		TaskId:  taskID,
+		Hour:    hour,
+		Minute:  minute,
+		Second:  second,
 	}
 
-	return c.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-// 每小时执行一次
-func (c *Single) EveryHour(ctx context.Context, taskId string, minute int, second int, callback func(ctx context.Context, extendData interface{}) error, extendData interface{}) (int64, error) {
-	// nowTime := time.Now().In(c.location)
-
+// EveryHour 按每小时的指定分秒注册任务。
+func (s *Single) EveryHour(
+	ctx context.Context, taskID string, minute, second int,
+	callback func(context.Context, any) error, extendData any,
+) (int64, error) {
 	jobData := JobData{
 		JobType: JobTypeEveryHour,
-		TaskId:  taskId,
-		// CreateTime: nowTime,
-		Minute: minute,
-		Second: second,
+		TaskId:  taskID,
+		Minute:  minute,
+		Second:  second,
 	}
 
-	return c.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-// 每分钟执行一次
-func (c *Single) EveryMinute(ctx context.Context, taskId string, second int, callback func(ctx context.Context, extendData interface{}) error, extendData interface{}) (int64, error) {
-	// nowTime := time.Now().In(c.location)
-
+// EveryMinute 按每分钟的指定秒数注册任务。
+func (s *Single) EveryMinute(
+	ctx context.Context, taskID string, second int,
+	callback func(context.Context, any) error, extendData any,
+) (int64, error) {
 	jobData := JobData{
 		JobType: JobTypeEveryMinute,
-		TaskId:  taskId,
-		// CreateTime: nowTime,
-		Second: second,
+		TaskId:  taskID,
+		Second:  second,
 	}
 
-	return c.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-// 特定时间间隔
-func (c *Single) EverySpace(ctx context.Context, taskId string, spaceTime time.Duration, callback func(ctx context.Context, extendData interface{}) error, extendData interface{}) (int64, error) {
-
+// EverySpace 按固定间隔注册任务。
+func (s *Single) EverySpace(
+	ctx context.Context, taskID string, spaceTime time.Duration,
+	callback func(context.Context, any) error, extendData any,
+) (int64, error) {
 	if spaceTime < 0 {
-		c.logger.Errorf(ctx, "间隔时间不能小于0")
+		s.logger.Errorf(ctx, "间隔时间不能小于0")
 		return 0, ErrIntervalTime
 	}
 
 	// 固定时间点为20250101 00:00:00，便于计算下一次执行时间
-	zeroTime := time.Date(2025, 1, 1, 0, 0, 0, 0, c.location)
+	zeroTime := time.Date(2025, 1, 1, 0, 0, 0, 0, s.location)
 
 	jobData := JobData{
-		JobType: JobTypeInterval,
-		TaskId:  taskId,
-		// CreateTime:   nowTime,
+		JobType:      JobTypeInterval,
+		TaskId:       taskID,
 		BaseTime:     zeroTime,
 		IntervalTime: spaceTime,
 	}
 
-	return c.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-func (l *Single) Cron(ctx context.Context, taskId string, cronExpression string, callback func(ctx context.Context, extendData any) error, extendData any, opt ...Option) (int64, error) {
+// Cron 按 Cron 表达式注册任务，可单独指定解析器。
+func (s *Single) Cron(
+	ctx context.Context, taskID string, cronExpression string,
+	callback func(context.Context, any) error, extendData any, opt ...Option,
+) (int64, error) {
 	// 固定时间点为20250101 00:00:00，便于计算下一次执行时间
-	zeroTime := time.Date(2025, 1, 1, 0, 0, 0, 0, l.location)
+	zeroTime := time.Date(2025, 1, 1, 0, 0, 0, 0, s.location)
 
 	options := Options{}
 	for _, o := range opt {
 		o(&options)
 	}
-	cronParser := l.cronParser
+	cronParser := s.cronParser
 	if options.cronParser != nil {
 		cronParser = options.cronParser
 	}
 
 	sche, err := GetCronSche(cronExpression, cronParser)
 	if err != nil {
-		l.logger.Errorf(ctx, "timer Single Cron cronExpression error:%s", err.Error())
+		s.logger.Errorf(ctx, "timer Single Cron cronExpression error:%s", err.Error())
 		return 0, err
 	}
 
 	jobData := JobData{
 		JobType:        JobTypeCron,
-		TaskId:         taskId,
-		BaseTime:       zeroTime, // 默认当天的零点
+		TaskId:         taskID,
+		BaseTime:       zeroTime,
 		CronExpression: cronExpression,
 		CronSchedule:   sche,
 	}
-	return l.addJob(ctx, jobData, callback, extendData)
+	return s.addJob(ctx, jobData, callback, extendData)
 }
 
-// 间隔定时器
-// @param space 间隔时间
-// @param call 回调函数
-// @param extend 附加参数
-// @return int 定时器索引
-// @return error 错误
-func (l *Single) addJob(ctx context.Context, jobData JobData, call func(ctx context.Context, extendData interface{}) error, extend interface{}) (int64, error) {
+// 完成参数校验和首次调度时间计算后再发布任务。
+func (s *Single) addJob(
+	ctx context.Context, jobData JobData,
+	call func(context.Context, any) error, extend any,
+) (int64, error) {
 	if jobData.TaskId == "" {
-		l.logger.Errorf(ctx, "任务ID不能为空")
+		s.logger.Errorf(ctx, "任务ID不能为空")
 		return 0, ErrTaskIdEmpty
 	}
 	if jobData.Day < 0 || jobData.Day > 31 {
-		l.logger.Errorf(ctx, "每月的天数必须在0-31之间")
+		s.logger.Errorf(ctx, "每月的天数必须在0-31之间")
 		return 0, ErrMonthDay
 	}
 	if jobData.Hour < 0 || jobData.Hour > 23 {
-		l.logger.Errorf(ctx, "小时必须在0-23之间")
+		s.logger.Errorf(ctx, "小时必须在0-23之间")
 		return 0, ErrHour
 	}
 	if jobData.Minute < 0 || jobData.Minute > 59 {
-		l.logger.Errorf(ctx, "分钟必须在0-59之间")
+		s.logger.Errorf(ctx, "分钟必须在0-59之间")
 		return 0, ErrMinute
 	}
 	if jobData.Second < 0 || jobData.Second > 59 {
-		l.logger.Errorf(ctx, "秒必须在0-59之间")
+		s.logger.Errorf(ctx, "秒必须在0-59之间")
 		return 0, ErrSecond
 	}
 	if call == nil {
-		l.logger.Errorf(ctx, "回调函数不能为空")
+		s.logger.Errorf(ctx, "回调函数不能为空")
 		return 0, ErrCallbackEmpty
 	}
 
-	nextTime, err := GetNextTime(time.Now().In(l.location), jobData)
+	nextTime, err := GetNextTime(time.Now().In(s.location), jobData)
 	if err != nil {
-		l.logger.Errorf(ctx, "获取下次执行时间失败:%s", err.Error())
+		s.logger.Errorf(ctx, "获取下次执行时间失败:%s", err.Error())
 		return 0, err
 	}
 
 	jobData.NextTime = *nextTime
 
 	// 生成唯一索引
-	index := atomic.AddInt64(&l.timerIndex, 1)
+	index := atomic.AddInt64(&s.timerIndex, 1)
 
-	t := timerStr{
+	t := registeredTask{
 		Callback:   call,
-		CanRunning: make(chan struct{}, 1),
+		running:    make(chan struct{}, 1),
 		ExtendData: extend,
 		TaskId:     jobData.TaskId,
 		JobData:    &jobData,
 	}
 
-	l.workerList.Store(index, t)
+	s.registry.Store(index, t)
 
 	// 计算下次执行时间(全局)
-	l.updateNextTimeIfEarlier(*nextTime)
+	s.updateNextTimeIfEarlier(*nextTime)
 
 	return index, nil
 }
@@ -375,131 +293,18 @@ func (s *Single) updateNextTimeIfEarlier(candidate time.Time) {
 	}
 }
 
-// 删除定时器
-func (l *Single) Del(index int64) {
-	if _, ok := l.workerList.Load(index); ok {
-		l.workerList.Delete(index)
-	}
+// Del 按索引删除任务。
+func (s *Single) Del(index int64) {
+	s.registry.Delete(index)
 }
 
-func (l *Single) DelByTaskId(taskId string) {
-	l.workerList.Range(func(k, v interface{}) bool {
-		timeStr, ok := v.(timerStr)
-		if ok && timeStr.TaskId == taskId {
-			l.workerList.Delete(k)
+// DelByTaskId 按任务 ID 删除任务。
+func (s *Single) DelByTaskId(taskID string) {
+	s.registry.Range(func(k, v any) bool {
+		task, ok := v.(registeredTask)
+		if ok && task.TaskId == taskID {
+			s.registry.Delete(k)
 		}
 		return true
 	})
-}
-
-// 迭代定时器列表
-func (l *Single) iterator(ctx context.Context) {
-	// 当前时间
-	nowTime := time.Now().In(l.location)
-
-	// 默认5秒后（如果没有值就暂停进来5秒）
-	newNextTime := nowTime.Add(time.Second * 5)
-
-	// 遍历期间新增的任务等遍历结束后再更新全局下次执行时间，避免被覆盖
-	l.nextTimeMux.Lock()
-	defer l.nextTimeMux.Unlock()
-
-	l.workerList.Range(func(k, v interface{}) bool {
-		timeStr, ok := v.(timerStr)
-		if !ok {
-			l.logger.Errorf(ctx, "timer: 类型断言失败，跳过该任务")
-			l.workerList.Delete(k)
-			return true
-		}
-
-		if timeStr.JobData.NextTime.Before(nowTime) || timeStr.JobData.NextTime.Equal(nowTime) {
-
-			originTime := timeStr.JobData.NextTime
-
-			// 计算下次执行时间
-			nextTime, err := GetNextTime(nowTime, *timeStr.JobData)
-			if err != nil {
-				l.logger.Errorf(ctx, "timer: 计算下次执行时间失败:%s", err.Error())
-				return true
-			}
-			// 更新下次执行时间
-			timeStr.JobData.NextTime = *nextTime
-
-			go l.executeTask(ctx, timeStr, originTime)
-
-		}
-
-		// 未到期的任务也要参与计算，否则会等到默认的5秒后才被检查
-		if timeStr.JobData.NextTime.Before(newNextTime) {
-			newNextTime = timeStr.JobData.NextTime
-		}
-
-		return true
-
-	})
-
-	l.nextTime = newNextTime
-}
-
-// 执行任务
-func (s *Single) executeTask(ctx context.Context, timer timerStr, originTime time.Time) {
-	// 创建带追踪ID的上下文
-
-	u, err := uuid.NewV7()
-	if err != nil {
-		s.logger.Errorf(ctx, "Single executeTask uuid.NewV7 err:%v, using fallback", err)
-		u = uuid.New()
-	}
-
-	traceCtx := context.WithValue(ctx, "trace_id", u.String())
-	s.logger.Infof(traceCtx, "timer Single begin taskId:%s originTime:%d", timer.TaskId, originTime.UnixMilli())
-	traceCtx, cancel := context.WithTimeout(traceCtx, s.timeout) // 设置执行超时
-	defer cancel()
-
-	select {
-	case timer.CanRunning <- struct{}{}:
-		defer func() {
-			select {
-			case <-timer.CanRunning:
-			default:
-			}
-		}()
-
-		// 执行回调
-		begin := time.Now()
-		if err := s.doTask(traceCtx, timer, originTime); err != nil {
-			s.logger.Errorf(traceCtx, "timer: 任务执行失败: %s", err.Error())
-		}
-		s.logger.Infof(traceCtx, "timer Single end taskId:%s originTime:%d cost:%dms", timer.TaskId, originTime.UnixMilli(), time.Since(begin).Milliseconds())
-	case <-traceCtx.Done():
-		s.logger.Errorf(traceCtx, "timer: 任务执行超时: %s", timer.TaskId)
-	default:
-		// 任务正在执行中，跳过本次
-		s.logger.Infof(traceCtx, "timer: 任务正在执行中，跳过本次 %s", timer.TaskId)
-	}
-}
-
-// 定时器操作类
-// 这里不应painc
-func (l *Single) doTask(ctx context.Context, timeStr timerStr, originTime time.Time) error {
-	// 检查任务是否已执行
-	taskKey := fmt.Sprintf("%s:%d", timeStr.TaskId, originTime.UnixMilli())
-	if _, loaded := l.hasRun.LoadOrStore(taskKey, time.Now()); loaded {
-		l.logger.Errorf(ctx, "timer: 任务已执行，跳过本次执行 %s", timeStr.TaskId)
-		return ErrTaskExecuted
-	}
-
-	defer func() {
-		if err := recover(); err != nil {
-			l.logger.Errorf(ctx, "timer Single call panic err:%+v stack:%s", err, string(debug.Stack()))
-		}
-	}()
-
-	err := timeStr.Callback(ctx, timeStr.ExtendData)
-	if err != nil {
-		l.logger.Errorf(ctx, "timer Single call back %s, err: %v", timeStr.TaskId, err)
-		return err
-	}
-
-	return nil
 }

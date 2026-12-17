@@ -1,6 +1,6 @@
 # timerx 压测工具
 
-[本次报告](report.md) · [逐轮 CSV](results/summary.csv) · [原始结果](results/) · [Go 源码](../cmd/timerxbench/main.go)
+[内部拆包对比](packages/report.md) · [前一轮重构对比](refactor/report.md) · [原压测报告](report.md) · [逐轮 CSV](results/summary.csv) · [原始结果](results/) · [Go 源码](../cmd/timerxbench/main.go)
 
 在仓库根目录运行。请使用专用测试 Redis，版本至少 6.2。脚本会创建真实任务、分布式锁和队列，结束时会在各主节点执行 SCAN，检查并用 UNLINK 清理本次随机 UUID 前缀下的键。不会清空数据库。强制终止进程可能留下键。压测期间其他业务会受到 CPU、网络和内存竞争影响。
 
