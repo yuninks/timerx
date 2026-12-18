@@ -3,55 +3,36 @@ package timerx
 import (
 	"context"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/yuninks/timerx/internal/queue"
 )
 
-// lifecycle 串行化启动与停止。排空期间仅关闭领取入口，心跳和续约继续运行。
-type lifecycle struct {
-	mu       sync.Mutex
-	started  bool
-	closing  bool
-	members  []*shard
-	stopOnce sync.Once
-	stopped  chan struct{}
-}
-
-func newLifecycle() *lifecycle { return &lifecycle{stopped: make(chan struct{})} }
-
-func (l *lifecycle) start(launch func()) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.closing {
-		return context.Canceled
+// start 与关闭操作互斥。只有选主和心跳初始化完成后才允许领取任务。
+func (s *scheduler) start(schedule func(), process queue.Handler) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return ErrSchedulerClosed
 	}
-	if l.started {
+	if s.started {
 		return nil
 	}
-	// 所有分片完成初始化之后再启动消费，初始化中途失败时禁止再次启动。
-	for _, s := range l.members {
-		if err := s.join(); err != nil {
-			l.beginDrain()
-			l.stopDaemons()
-			<-l.stopped
-			return err
-		}
+	if err := s.join(); err != nil {
+		s.closing = true
+		s.stopDaemons()
+		<-s.stopped
+		return err
 	}
-	launch()
-	l.started = true
-	return nil
-}
-
-func (s *shard) launch(schedule func(), process queue.Handler) {
 	s.run(schedule)
 	s.run(s.cleanExecutionHistory)
 	s.run(func() { s.queue.Run(s.ctx, s.leader) })
-	s.run(func() { s.queue.Consume(s.ctx, s.maxWorkers, s.eligible, process) })
+	s.run(func() { s.queue.Consume(s.ctx, s.options.maxWorkers, s.eligible, process) })
+	s.started = true
+	return nil
 }
 
-func (s *shard) run(fn func()) {
+func (s *scheduler) run(fn func()) {
 	s.daemons.Add(1)
 	go func() {
 		defer s.daemons.Done()
@@ -59,7 +40,7 @@ func (s *shard) run(fn func()) {
 	}()
 }
 
-func (s *shard) cleanExecutionHistory() {
+func (s *scheduler) cleanExecutionHistory() {
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -71,76 +52,66 @@ func (s *shard) cleanExecutionHistory() {
 				continue
 			}
 			cutoff := strconv.FormatInt(now.Add(-15*time.Minute).UnixMilli(), 10)
-			if err := s.redis.ZRemRangeByScore(s.ctx, s.Keys.History, "0", cutoff).Err(); err != nil {
-				s.logger.Errorf(s.ctx, "清理执行记录失败: %v", err)
+			if err := s.redis.ZRemRangeByScore(s.ctx, s.names.History, "0", cutoff).Err(); err != nil {
+				s.options.logger.Errorf(s.ctx, "清理执行记录失败: %v", err)
 			}
 		}
 	}
 }
 
-func (l *lifecycle) drain() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.beginDrain()
-	return l.started
+// 停止新任务进入，保留心跳和续约，直到在途回调完成收尾。
+func (s *scheduler) beginDrain() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closing = true
+	s.queue.Drain()
+	return s.started
 }
 
-// 调用方持有 mu，防止重复关闭领取入口。
-func (l *lifecycle) beginDrain() {
-	if !l.closing {
-		l.closing = true
-		for _, s := range l.members {
-			s.queue.Drain()
-		}
-	}
-}
-
-func (l *lifecycle) stop() {
-	l.drain()
-	l.stopDaemons()
-}
-
-func (l *lifecycle) stopDaemons() {
-	l.stopOnce.Do(func() {
+func (s *scheduler) stopDaemons() {
+	s.stopOnce.Do(func() {
 		go func() {
-			defer close(l.stopped)
-			for _, s := range l.members {
-				if s.priority != nil {
-					s.priority.Close()
-				}
-				if s.leader != nil {
-					s.leader.Close()
-				}
-				if s.heartbeat != nil {
-					s.heartbeat.Close()
-				}
-				s.cancel()
+			defer close(s.stopped)
+			if s.priority != nil {
+				s.priority.Close()
 			}
-			for _, s := range l.members {
-				s.daemons.Wait()
+			if s.leader != nil {
+				s.leader.Close()
 			}
+			if s.heartbeat != nil {
+				s.heartbeat.Close()
+			}
+			s.cancel()
+			s.daemons.Wait()
 		}()
 	})
 }
 
-// 所有调用方等待同一组信号。超时后不留下等待永不返回的回调的协程。
-func (l *lifecycle) shutdown(ctx context.Context) error {
-	if l.drain() {
-		for _, s := range l.members {
-			select {
-			case <-s.queue.Drained():
-			case <-ctx.Done():
-				for _, member := range l.members {
-					member.cancel()
-				}
-				l.stop()
-				return ctx.Err()
-			}
+func (s *scheduler) stop() {
+	if s == nil {
+		return
+	}
+	s.beginDrain()
+	s.stopDaemons()
+	<-s.stopped
+}
+
+func (s *scheduler) shutdown(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	if s.beginDrain() {
+		select {
+		case <-s.queue.Drained():
+		case <-ctx.Done():
+			s.cancel()
+			s.stopDaemons()
+			return ctx.Err()
 		}
 	}
-	l.stop()
+	s.stopDaemons()
 	select {
-	case <-l.stopped:
+	case <-s.stopped:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

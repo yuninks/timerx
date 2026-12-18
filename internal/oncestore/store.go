@@ -15,10 +15,10 @@ import (
 	"github.com/yuninks/timerx/logger"
 )
 
-// Store 负责一个分片内的任务数据与计划。收尾时同时确认消费凭据。
+// Store 负责一个业务前缀下的任务数据与计划。收尾时同时确认消费凭据。
 type Store struct {
 	redis  redis.UniversalClient
-	names  keys.Shard
+	names  keys.Names
 	queue  *queue.Queue
 	log    logger.Logger
 	policy Policy
@@ -31,8 +31,8 @@ type Policy struct {
 	PanicRetry bool
 }
 
-// New 将任务数据与同一分片的消费队列绑定。
-func New(r redis.UniversalClient, names keys.Shard, q *queue.Queue, log logger.Logger, policy Policy) *Store {
+// New 将任务数据与同一前缀的消费队列绑定。
+func New(r redis.UniversalClient, names keys.Names, q *queue.Queue, log logger.Logger, policy Policy) *Store {
 	return &Store{redis: r, names: names, queue: q, log: log, policy: policy}
 }
 

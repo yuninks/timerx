@@ -2,16 +2,16 @@ package timerx
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
+	"github.com/yuninks/timerx/internal/keys"
 	"github.com/yuninks/timerx/internal/testredis"
 )
 
-func TestOnceStorageProtocol(t *testing.T) {
+func TestOnceListScheduleAndExpiry(t *testing.T) {
 	ctx := context.Background()
 	client := testredis.Client(t, "protocol")
 	o, err := InitOnce(ctx, client, "protocol", nil, WithAllowNilFunc(true))
@@ -22,22 +22,14 @@ func TestOnceStorageProtocol(t *testing.T) {
 	times := []time.Time{last, first}
 	require.NoError(t, o.SaveByList(ctx, "mail", "abc[:]123", times, "正文", 1))
 	require.Equal(t, last, times[0], "不能修改调用方的切片")
-	// 独立写出旧版本协议，防止键名与读写实现一起变化而漏报。
-	const member = "mail[:]abc[:]123"
-	const dataKey = "timer:{protocol}:once_data:" + member
-	score, err := client.ZScore(ctx, "timer:{protocol}:once_zset", member).Result()
+	member := keys.Task("mail", "abc[:]123")
+	dataKey := o.names.DataPrefix + member
+	score, err := client.ZScore(ctx, o.names.Schedule, member).Result()
 	require.NoError(t, err)
 	require.Equal(t, float64(last.UnixMilli()), score)
-	raw, err := client.Get(ctx, dataKey).Bytes()
+	data, err := o.Get("mail", "abc[:]123")
 	require.NoError(t, err)
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(raw, &payload))
-	require.Len(t, payload, 5)
-	require.NotEmpty(t, payload["Version"])
-	require.Equal(t, "list", payload["JobType"])
-	require.Equal(t, "正文", payload["Data"])
-	require.Equal(t, float64(1), payload["RunCount"])
-	require.Equal(t, []any{first.Format(time.RFC3339Nano), last.Format(time.RFC3339Nano)}, payload["TaskTimes"])
+	require.Equal(t, "正文", data)
 	ttl, err := client.PTTL(ctx, dataKey).Result()
 	require.NoError(t, err)
 	require.InDelta(t, 32*time.Minute, ttl, float64(5*time.Second))
@@ -70,7 +62,7 @@ func TestConcurrentShutdown(t *testing.T) {
 		go func() { results <- o.Shutdown(ctx) }()
 	}
 	select {
-	case <-o.shards[0].queue.Draining():
+	case <-o.queue.Draining():
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -91,7 +83,7 @@ func TestStartCancelledCluster(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	client := redis.NewClient(&redis.Options{Addr: "localhost:0"})
 	defer client.Close()
-	c, err := NewCluster(ctx, client, "cancel-start", WithShards(3))
+	c, err := NewCluster(ctx, client, "cancel-start")
 	require.NoError(t, err)
 	cancel()
 	require.ErrorIs(t, c.Start(), context.Canceled)

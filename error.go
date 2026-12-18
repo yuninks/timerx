@@ -1,13 +1,17 @@
 package timerx
 
 import (
+	"context"
 	"errors"
+	"fmt"
 
 	"github.com/yuninks/timerx/internal/oncestore"
 	"github.com/yuninks/timerx/internal/schedule"
 )
 
 var (
+	// ErrSchedulerClosed 表示调度器已关闭，兼容 errors.Is(err, context.Canceled)。
+	ErrSchedulerClosed = fmt.Errorf("timerx: scheduler closed: %w", context.Canceled)
 	// 定时器不存在
 	ErrTimerNotFound = errors.New("timer not found")
 	// 任务ID不能为空

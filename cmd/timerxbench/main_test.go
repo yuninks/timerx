@@ -42,13 +42,13 @@ func TestTrackerConcurrent(t *testing.T) {
 }
 
 func TestOffsetsAndKeys(t *testing.T) {
-	r := &report{Prefix: "test", Config: config{Mode: "once", Rate: 2000, Shards: 3}}
-	if key(r, 1) != "timer:{test:shard:3:1}:once" || r.Config.offset(3) != time.Millisecond {
+	r := &report{Prefix: "test", Config: config{Mode: "once", Rate: 2000}}
+	if key(r) != "timer:{test}:once" || r.Config.offset(3) != time.Millisecond {
 		t.Fatal("unexpected key or offset")
 	}
-	r.Config.Shards = 1
+
 	r.Config.Rate = 0
-	if key(r, 0) != "timer:{test}:once" || r.Config.offset(999) != 0 {
+	if key(r) != "timer:{test}:once" || r.Config.offset(999) != 0 {
 		t.Fatal("unexpected burst key or offset")
 	}
 }

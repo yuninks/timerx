@@ -16,10 +16,15 @@ import (
 	"github.com/yuninks/timerx/priority"
 )
 
-// shard 保存一个分片独有的资源。周期任务和一次性任务共用相同的选主、心跳和消费流程。
-type shard struct {
-	Options
-	Keys       keys.Shard
+// scheduler 管理同一业务前缀下的选主、心跳、队列和生命周期。
+type scheduler struct {
+	options    Options
+	names      keys.Names
+	mu         sync.Mutex
+	started    bool
+	closing    bool
+	stopOnce   sync.Once
+	stopped    chan struct{}
 	ctx        context.Context
 	cancel     context.CancelFunc
 	redis      redis.UniversalClient
@@ -51,8 +56,6 @@ func (o Options) validate(prefix string) error {
 	switch {
 	case prefix == "":
 		return errors.New("empty Redis key prefix")
-	case o.shards < 1 || o.shards > 1024:
-		return fmt.Errorf("invalid shard count %d: expected 1..1024", o.shards)
 	case o.interval < time.Millisecond:
 		return fmt.Errorf("schedule interval %s is below 1ms", o.interval)
 	case o.timeout <= 0:
@@ -67,7 +70,7 @@ func (o Options) validate(prefix string) error {
 	return nil
 }
 
-func newShard(parent context.Context, client redis.UniversalClient, mode, prefix string, cfg Options) *shard {
+func newScheduler(parent context.Context, client redis.UniversalClient, mode, prefix string, cfg Options) *scheduler {
 	ctx, cancel := context.WithCancel(parent)
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -77,42 +80,42 @@ func newShard(parent context.Context, client redis.UniversalClient, mode, prefix
 	names := keys.New(prefix, mode)
 	q := queue.New(client, cfg.logger, names, id.String(), cfg.lockLimit)
 
-	return &shard{
-		Options: cfg, Keys: names, ctx: ctx, cancel: cancel,
+	return &scheduler{
+		options: cfg, names: names, stopped: make(chan struct{}), ctx: ctx, cancel: cancel,
 		redis: client, instanceID: id.String(), mode: mode, queue: q,
 	}
 }
 
-func (s *shard) join() error {
+func (s *scheduler) join() error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
 	var err error
-	if s.priorityType != priorityTypeNone {
-		s.priority, err = priority.InitPriority(s.ctx, s.redis, s.Keys.Prefix, s.priorityVal,
-			priority.WithLogger(s.logger), priority.WithInstanceId(s.instanceID), priority.WithSource(s.mode))
+	if s.options.priorityType != priorityTypeNone {
+		s.priority, err = priority.InitPriority(s.ctx, s.redis, s.names.Prefix, s.options.priorityVal,
+			priority.WithLogger(s.options.logger), priority.WithInstanceId(s.instanceID), priority.WithSource(s.mode))
 		if err != nil {
 			return err
 		}
 	}
-	s.leader, err = leader.InitLeader(s.ctx, s.redis, s.Keys.Prefix,
-		leader.WithLogger(s.logger), leader.WithPriority(s.priority),
+	s.leader, err = leader.InitLeader(s.ctx, s.redis, s.names.Prefix,
+		leader.WithLogger(s.options.logger), leader.WithPriority(s.priority),
 		leader.WithInstanceId(s.instanceID), leader.WithSource(s.mode))
 	if err != nil {
 		return err
 	}
 
-	s.heartbeat, err = heartbeat.InitHeartBeat(s.ctx, s.redis, s.Keys.Prefix,
-		heartbeat.WithLogger(s.logger), heartbeat.WithLeader(s.leader), heartbeat.WithPriority(s.priority),
+	s.heartbeat, err = heartbeat.InitHeartBeat(s.ctx, s.redis, s.names.Prefix,
+		heartbeat.WithLogger(s.options.logger), heartbeat.WithLeader(s.leader), heartbeat.WithPriority(s.priority),
 		heartbeat.WithInstanceId(s.instanceID), heartbeat.WithSource(s.mode))
 	return err
 }
 
-func (s *shard) eligible() bool {
+func (s *scheduler) eligible() bool {
 	return s.priority == nil || s.priority.IsLatest(s.ctx)
 }
 
-func (s *shard) executionContext(ctx context.Context, taskID string, started time.Time) (context.Context, string) {
+func (s *scheduler) executionContext(ctx context.Context, taskID string, started time.Time) (context.Context, string) {
 	id := uuid.NewString()
 	member := fmt.Sprintf("tid:%s|insId:%s|uuid:%s|time:%s", taskID, s.instanceID, id, started.Format(time.RFC3339Nano))
 	return withTraceID(ctx, id), member

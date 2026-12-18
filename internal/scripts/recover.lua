@@ -1,4 +1,4 @@
--- 重新校验任期和心跳。兼容旧处理列表中直接保存的任务 ID。
+-- 校验任期与心跳后，按领取凭据回收失活实例的任务。
 local processing = KEYS[1]
 local receipts = KEYS[2]
 local leases = KEYS[3]
@@ -18,12 +18,14 @@ if redis.call('GET', leader) ~= token then return 0 end
 local last = redis.call('ZSCORE', instances, instanceID)
 if not last or tonumber(last) > now - ttl then return 0 end
 for i = 1, tonumber(limit) do
-    local id = redis.call('RPOP', processing)
-    if not id then break end
-    local task = redis.call('HGET', receipts, id) or id
-    redis.call('HDEL', receipts, id)
-    redis.call('ZREM', leases, id)
-    redis.call('RPUSH', ready, task)
+    local receipt = redis.call('RPOP', processing)
+    if not receipt then break end
+    local task = redis.call('HGET', receipts, receipt)
+    if task then
+        redis.call('HDEL', receipts, receipt)
+        redis.call('RPUSH', ready, task)
+    end
+    redis.call('ZREM', leases, receipt)
 end
 for i = 1, tonumber(limit) do
     if not redis.call('RPOPLPUSH', incoming, ready) then break end

@@ -22,10 +22,10 @@ import (
 )
 
 type config struct {
-	Addr, Mode                                              string
-	Tasks, Rate, Instances, Shards, Workers, Batch, Writers int
-	Lead, Work, Tick, Timeout                               time.Duration
-	Keep                                                    bool
+	Addr, Mode                                      string
+	Tasks, Rate, Instances, Workers, Batch, Writers int
+	Lead, Work, Tick, Timeout                       time.Duration
+	Keep                                            bool
 }
 
 type quantiles struct{ P50, P95, P99, Max float64 }
@@ -156,7 +156,7 @@ type scheduler interface{ Shutdown(context.Context) error }
 func setup(ctx context.Context, db redis.UniversalClient, t *tracker, all *[]scheduler) error {
 	r := t.report
 	c := r.Config
-	opts := []timerx.Option{timerx.WithLogger(t), timerx.WithLocation(time.UTC), timerx.WithShards(c.Shards), timerx.WithScheduleInterval(c.Tick), timerx.WithBatchSize(c.Batch), timerx.WithMaxWorkers(c.Workers)}
+	opts := []timerx.Option{timerx.WithLogger(t), timerx.WithLocation(time.UTC), timerx.WithScheduleInterval(c.Tick), timerx.WithBatchSize(c.Batch), timerx.WithMaxWorkers(c.Workers)}
 	for j := 0; j < c.Instances; j++ {
 		w := consumer{t, j}
 		if c.Mode == "once" {
@@ -217,13 +217,7 @@ func setup(ctx context.Context, db redis.UniversalClient, t *tracker, all *[]sch
 	return nil
 }
 
-func key(r *report, i int) string {
-	prefix := r.Prefix
-	if r.Config.Shards > 1 {
-		prefix += fmt.Sprintf(":shard:%d:%d", r.Config.Shards, i)
-	}
-	return "timer:{" + prefix + "}:" + r.Config.Mode
-}
+func key(r *report) string { return "timer:{" + r.Prefix + "}:" + r.Config.Mode }
 
 func observe(ctx context.Context, db redis.UniversalClient, t *tracker) error {
 	r := t.report
@@ -254,13 +248,9 @@ func observe(ctx context.Context, db redis.UniversalClient, t *tracker) error {
 		if time.Now().After(r.DueAt) {
 			return errors.New("preload missed due time; increase -lead")
 		}
-		var n int64
-		for i := range c.Shards {
-			count, err := db.ZCard(ctx, key(r, i)+"_zset").Result()
-			if err != nil {
-				return err
-			}
-			n += count
+		n, err := db.ZCard(ctx, key(r)+"_zset").Result()
+		if err != nil {
+			return err
 		}
 		r.Registered = int(n)
 		if n == int64(c.Tasks) {
@@ -277,20 +267,13 @@ func observe(ctx context.Context, db redis.UniversalClient, t *tracker) error {
 	for {
 		now := time.Now()
 		p := db.Pipeline()
-		var due, ready []*redis.IntCmd
-		for i := range c.Shards {
-			k := key(r, i)
-			due = append(due, p.ZCount(ctx, k+"_zset", "-inf", strconv.FormatInt(now.UnixMilli(), 10)))
-			ready = append(ready, p.LLen(ctx, k+"_list"))
-		}
+		due := p.ZCount(ctx, key(r)+"_zset", "-inf", strconv.FormatInt(now.UnixMilli(), 10))
+		ready := p.LLen(ctx, key(r)+"_list")
 		if _, err := p.Exec(ctx); err != nil {
 			return err
 		}
 		s := sample{ElapsedMS: now.Sub(r.DueAt).Milliseconds()}
-		for i := range c.Shards {
-			s.Due += due[i].Val()
-			s.Ready += ready[i].Val()
-		}
+		s.Due, s.Ready = due.Val(), ready.Val()
 		t.mu.Lock()
 		s.Completed = r.Completed
 		t.mu.Unlock()
@@ -317,7 +300,7 @@ func inspect(ctx context.Context, db redis.UniversalClient, r *report) error {
 		var keys []string
 		var cursor uint64
 		for {
-			batch, next, err := node.Scan(ctx, cursor, "timer:{"+r.Prefix+"*", 1000).Result()
+			batch, next, err := node.Scan(ctx, cursor, "timer:{"+r.Prefix+"}:*", 1000).Result()
 			if err != nil {
 				return err
 			}
@@ -369,8 +352,8 @@ func (c config) validate() error {
 	switch {
 	case c.Tasks < 1 || c.Tasks > 10_000_000:
 		return errors.New("任务数应在 1 到 10000000 之间")
-	case c.Writers < 1 || c.Instances < 1 || c.Batch < 1 || c.Workers < 1 || c.Shards < 1:
-		return errors.New("写入并发、实例数、批量大小、工作协程数和分片数都必须为正")
+	case c.Writers < 1 || c.Instances < 1 || c.Batch < 1 || c.Workers < 1:
+		return errors.New("写入并发、实例数、批量大小和工作协程数都必须为正")
 	case c.Rate < 0 || c.Work < 0:
 		return errors.New("投递速率和回调耗时不能为负")
 	case c.Timeout <= 0 || c.Lead <= 0 || c.Tick < time.Millisecond:
@@ -391,7 +374,7 @@ func run(c config) (*report, error) {
 	}
 
 	ctx := context.Background()
-	db := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: strings.Split(c.Addr, ","), Password: os.Getenv("TIMERXBENCH_PASSWORD"), PoolSize: max(32, c.Instances*c.Shards+16)})
+	db := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: strings.Split(c.Addr, ","), Password: os.Getenv("TIMERXBENCH_PASSWORD"), PoolSize: max(32, c.Instances+16)})
 	defer db.Close()
 	if err := db.Ping(ctx).Err(); err != nil {
 		return nil, err
@@ -424,8 +407,7 @@ func main() {
 	flag.IntVar(&c.Tasks, "n", 10000, "unique task count")
 	flag.IntVar(&c.Rate, "rate", 0, "Once due tasks/s, 0 for simultaneous burst")
 	flag.IntVar(&c.Instances, "instances", 1, "scheduler instances sharing one process and client")
-	flag.IntVar(&c.Shards, "shards", 1, "timerx hash tags")
-	flag.IntVar(&c.Workers, "workers", 100, "workers per instance per shard")
+	flag.IntVar(&c.Workers, "workers", 100, "workers per instance")
 	flag.IntVar(&c.Batch, "batch", 100, "dispatch batch size")
 	flag.IntVar(&c.Writers, "writers", 16, "Once preload concurrency")
 	flag.DurationVar(&c.Lead, "lead", 5*time.Second, "preload window before first due time")

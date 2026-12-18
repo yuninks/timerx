@@ -57,6 +57,11 @@ func TestDistributedValidation(t *testing.T) {
 	if err = c.Start(); err == nil {
 		t.Fatal("started after shutdown")
 	}
+}
+
+func TestDistributedOnceValidation(t *testing.T) {
+	ctx := context.Background()
+	r := testredis.Client(t, "validate")
 	o, err := InitOnce(ctx, r, "validate", nil, WithAllowNilFunc(true), WithLogger(silentLogger{}))
 	if err != nil {
 		t.Fatal(err)
@@ -93,14 +98,14 @@ func TestDistributedStartupAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Stop()
-	r.LPush(ctx, c.shards[0].Keys.Ready, "late")
-	if c.shards[0].leader != nil || c.shards[0].queue.Ready() {
+	r.LPush(ctx, c.names.Ready, "late")
+	if c.leader != nil || c.queue.Ready() {
 		t.Fatal("started before Start")
 	}
 	if err = c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 3*time.Second, func() bool { return r.LLen(ctx, c.shards[0].queue.ProcessingKey()).Val() == 1 }, "unknown task")
+	waitFor(t, 3*time.Second, func() bool { return r.LLen(ctx, c.queue.ProcessingKey()).Val() == 1 }, "unknown task")
 	release := make(chan struct{})
 	var count atomic.Int32
 	timedOut := make(chan struct{}, 2)
@@ -119,9 +124,9 @@ func TestDistributedStartupAndDrain(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("late registration lost")
 	}
-	r.LPush(ctx, c.shards[0].Keys.Ready, "late")
+	r.LPush(ctx, c.names.Ready, "late")
 	waitFor(t, 2*time.Second, func() bool {
-		return r.LLen(ctx, c.shards[0].Keys.Ready).Val() == 0 && r.LLen(ctx, c.shards[0].queue.ProcessingKey()).Val() == 1 && r.LLen(ctx, c.shards[0].queue.ProcessingKey()+":incoming").Val() == 0
+		return r.LLen(ctx, c.names.Ready).Val() == 0 && r.LLen(ctx, c.queue.ProcessingKey()).Val() == 1 && r.LLen(ctx, c.queue.ProcessingKey()+":incoming").Val() == 0
 	}, "overlap not skipped")
 	done := make(chan error, 1)
 	go func() { done <- c.Shutdown(ctx) }()
@@ -139,7 +144,7 @@ func TestDistributedStartupAndDrain(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("shutdown timeout")
 	}
-	if count.Load() != 1 || r.LLen(ctx, c.shards[0].queue.ProcessingKey()).Val() != 0 {
+	if count.Load() != 1 || r.LLen(ctx, c.queue.ProcessingKey()).Val() != 0 {
 		t.Fatal("lock or ack failure")
 	}
 }
@@ -170,7 +175,7 @@ func TestDistributedOnceFinalize(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, 5*time.Second, func() bool {
-				return hook.remain.Load() == 0 && r.LLen(ctx, o.shards[0].queue.ProcessingKey()).Val() == 0 && r.Exists(ctx, "timer:{final}:once_data:t[:]a[:]b").Val() == 0
+				return hook.remain.Load() == 0 && r.LLen(ctx, o.queue.ProcessingKey()).Val() == 0 && r.Exists(ctx, "timer:{final}:once_data:t[:]a[:]b").Val() == 0
 			}, "CAS + ACK")
 			want := int32(1)
 			dead := int64(1)
@@ -178,18 +183,17 @@ func TestDistributedOnceFinalize(t *testing.T) {
 				want = 2
 				dead = 0
 			}
-			if calls.Load() != want || r.LLen(ctx, o.shards[0].Keys.Ready+":dead").Val() != dead {
+			if calls.Load() != want || r.LLen(ctx, o.names.Ready+":dead").Val() != dead {
 				t.Fatal(calls.Load(), dead)
 			}
 		})
 	}
 }
 
-func TestDistributedShards(t *testing.T) {
+func TestDistributedOnceStore(t *testing.T) {
 	ctx := context.Background()
-	r := testredis.Client(t, "shard:shard:2:0")
-	testredis.Client(t, "shard:shard:2:1")
-	o, err := InitOnce(ctx, r, "shard", nil, WithLogger(silentLogger{}), WithShards(2), WithAllowNilFunc(true))
+	r := testredis.Client(t, "store")
+	o, err := InitOnce(ctx, r, "store", nil, WithLogger(silentLogger{}), WithAllowNilFunc(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,20 +207,19 @@ func TestDistributedShards(t *testing.T) {
 			t.Fatal(v, e)
 		}
 	}
-	for _, s := range o.shards {
-		if r.ZCard(ctx, s.Keys.Schedule).Val() == 0 {
-			t.Fatal("empty shard", s.Keys.Schedule)
-		}
+	if n := r.ZCard(ctx, "timer:{store}:once_zset").Val(); n != 12 {
+		t.Fatalf("schedule count %d", n)
 	}
 	for i := range 12 {
 		if err = o.Delete("x", fmt.Sprint(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, s := range o.shards {
-		if r.ZCard(ctx, s.Keys.Schedule).Val() != 0 {
-			t.Fatal("delete routed incorrectly")
-		}
+	if n := r.ZCard(ctx, o.names.Schedule).Val(); n != 0 {
+		t.Fatalf("remaining %d", n)
+	}
+	if remaining, err := r.Keys(ctx, "timer:{store}:*").Result(); err != nil || len(remaining) > 0 {
+		t.Fatalf("unexpected keys %v: %v", remaining, err)
 	}
 }
 
@@ -235,33 +238,33 @@ func TestDistributedLeaderAndBurst(t *testing.T) {
 		if err = c.EverySpace(ctx, id, time.Hour, func(context.Context, any) error { return nil }, nil); err != nil {
 			t.Fatal(err)
 		}
-		r.ZAdd(ctx, c.shards[0].Keys.Schedule, redis.Z{Member: id, Score: 1})
+		r.ZAdd(ctx, c.names.Schedule, redis.Z{Member: id, Score: 1})
 	}
-	if c.shards[0].schedule(key, "stale") == nil || r.LLen(ctx, c.shards[0].Keys.Ready).Val() != 0 {
+	if c.dispatchDueSchedules(key, "stale") == nil || r.LLen(ctx, c.names.Ready).Val() != 0 {
 		t.Fatal("stale leader dispatched")
 	}
-	if err = c.shards[0].schedule(key, "current"); err != nil {
+	if err = c.dispatchDueSchedules(key, "current"); err != nil {
 		t.Fatal(err)
 	}
-	if r.LLen(ctx, c.shards[0].Keys.Ready).Val() != 12 || r.ZCard(ctx, c.shards[0].Keys.Schedule).Val() != 12 {
+	if r.LLen(ctx, c.names.Ready).Val() != 12 || r.ZCard(ctx, c.names.Schedule).Val() != 12 {
 		t.Fatal("burst not drained or next time missing")
 	}
-	if err = c.shards[0].schedule(key, "current"); err != nil || r.LLen(ctx, c.shards[0].Keys.Ready).Val() != 12 {
+	if err = c.dispatchDueSchedules(key, "current"); err != nil || r.LLen(ctx, c.names.Ready).Val() != 12 {
 		t.Fatal("duplicate", err)
 	}
 }
 
-func TestDistributedRedisClusterShards(t *testing.T) {
+func TestDistributedRedisCluster(t *testing.T) {
 	ctx := context.Background()
 	client := redis.NewClusterClient(&redis.ClusterOptions{Addrs: testredis.Seeds(), DialTimeout: time.Second})
 	defer client.Close()
 	if err := client.Ping(ctx).Err(); err != nil {
 		t.Skipf("Redis Cluster unavailable: %v", err)
 	}
-	prefix := fmt.Sprintf("reg_multi_%d", time.Now().UnixNano())
+	prefix := fmt.Sprintf("reg_cluster_%d", time.Now().UnixNano())
 	defer func() {
 		err := client.ForEachMaster(ctx, func(ctx context.Context, r *redis.Client) error {
-			keys, err := r.Keys(ctx, "timer:{"+prefix+":shard:*").Result()
+			keys, err := r.Keys(ctx, "timer:{"+prefix+"}:*").Result()
 			if err != nil {
 				return err
 			}
@@ -277,35 +280,22 @@ func TestDistributedRedisClusterShards(t *testing.T) {
 		}
 	}()
 	var calls atomic.Int32
-	o, err := InitOnce(ctx, client, prefix, onceWorkerFunc(func(context.Context, OnceTaskType, string, any) *OnceWorkerResp { calls.Add(1); return nil }), WithShards(3), WithBatchSize(2), WithLogger(silentLogger{}))
+	o, err := InitOnce(ctx, client, prefix, onceWorkerFunc(func(context.Context, OnceTaskType, string, any) *OnceWorkerResp { calls.Add(1); return nil }), WithBatchSize(2), WithLogger(silentLogger{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer o.Close()
-	slots := map[int64]bool{}
-	for _, v := range o.shards {
-		slot, err := client.ClusterKeySlot(ctx, v.Keys.Schedule).Result()
-		if err != nil {
-			t.Fatal(err)
-		}
-		slots[slot] = true
-	}
-	if len(slots) != 3 {
-		t.Fatal("expected 3 distinct slots", slots)
-	}
 	for i := range 30 {
 		if err = o.Save(ctx, "t", fmt.Sprint(i), 0, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	waitFor(t, 8*time.Second, func() bool { return calls.Load() == 30 }, "sharded dispatch")
+	waitFor(t, 8*time.Second, func() bool { return calls.Load() == 30 }, "cluster dispatch")
 	if err = o.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range o.shards {
-		if client.LLen(ctx, v.queue.ProcessingKey()).Val() != 0 || client.ZCard(ctx, v.Keys.History).Val() == 0 {
-			t.Fatal("shard failed", v.Keys.Prefix)
-		}
+	if client.LLen(ctx, o.queue.ProcessingKey()).Val() != 0 || client.ZCard(ctx, o.names.History).Val() == 0 {
+		t.Fatal("unexpected processing or history state")
 	}
 }
 

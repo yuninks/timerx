@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 
-CASES = ("single", "dual", "slot", "shards", "periodic", "paced", "fasttick", "limited")
+CASES = ("single", "dual", "slot", "periodic", "paced", "fasttick", "limited")
 CHECKS = ("Missing", "Duplicates", "Unexpected", "Early", "Cancelled", "LogErrors", "Remaining")
 
 

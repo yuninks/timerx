@@ -267,7 +267,7 @@ func TestRegression_OnceCloseKeepsPendingTasks(t *testing.T) {
 		}
 	}
 	waitFor(t, 3*time.Second, func() bool {
-		n, _ := client.LLen(ctx, o.shards[0].Keys.Ready).Result()
+		n, _ := client.LLen(ctx, o.names.Ready).Result()
 		return atomic.LoadInt32(&started) == 1 && n == 2
 	}, "expect 1 running and 2 pending")
 
@@ -281,8 +281,25 @@ func TestRegression_OnceCloseKeepsPendingTasks(t *testing.T) {
 	if n := atomic.LoadInt32(&started); n != 1 {
 		t.Errorf("started=%d, want 1", n)
 	}
-	if n, _ := client.LLen(ctx, o.shards[0].Keys.Ready).Result(); n != 2 {
+	if n, _ := client.LLen(ctx, o.names.Ready).Result(); n != 2 {
 		t.Errorf("pending tasks in list=%d, want 2", n)
+	}
+}
+
+// 模拟实例领取任务后失活。最后写入心跳，避免回收器看到不完整的凭据。
+func seedAbandonedDelivery(t *testing.T, client redis.UniversalClient, names keys.Names, member string) {
+	t.Helper()
+	ctx := context.Background()
+	const instance = "dead-instance"
+	const receipt = "abandoned-receipt"
+	processing := names.Processing(instance)
+	pipe := client.TxPipeline()
+	pipe.LPush(ctx, processing, receipt)
+	pipe.HSet(ctx, names.Receipts(instance), receipt, member)
+	pipe.ZAdd(ctx, processing+":leases", redis.Z{Score: 1, Member: receipt})
+	pipe.ZAdd(ctx, names.Instances, redis.Z{Score: 1, Member: instance})
+	if _, err := pipe.Exec(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -300,9 +317,8 @@ func TestRegression_OnceRecoverTaskFromDeadInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := keys.Task("t", "lost")
-	client.ZRem(ctx, publisher.shards[0].Keys.Schedule, member)
-	client.LPush(ctx, publisher.shards[0].Keys.ProcessingPrefix+"dead-instance", member)
-	client.ZAdd(ctx, publisher.shards[0].Keys.Instances, redis.Z{Score: 1, Member: "dead-instance"})
+	client.ZRem(ctx, publisher.names.Schedule, member)
+	seedAbandonedDelivery(t, client, publisher.names, member)
 
 	var runs int32
 	o, err := InitOnce(ctx, client, "reg_dead", onceWorkerFunc(func(ctx context.Context, taskType OnceTaskType, taskID string, attachData any) *OnceWorkerResp {
@@ -319,7 +335,7 @@ func TestRegression_OnceRecoverTaskFromDeadInstance(t *testing.T) {
 	waitFor(t, 15*time.Second, func() bool { return atomic.LoadInt32(&runs) == 1 }, "task of dead instance not recovered")
 
 	waitFor(t, 2*time.Second, func() bool {
-		n, _ := client.ZScore(ctx, o.shards[0].Keys.Instances, "dead-instance").Result()
+		n, _ := client.ZScore(ctx, o.names.Instances, "dead-instance").Result()
 		return n == 0
 	}, "dead instance not removed")
 }
@@ -346,11 +362,11 @@ func TestRegression_ClusterStopKeepsPendingTasks(t *testing.T) {
 		if err := c.EveryDay(ctx, id, hour, 0, 0, call, nil); err != nil {
 			t.Fatal(err)
 		}
-		client.LPush(ctx, c.shards[0].Keys.Ready, id)
+		client.LPush(ctx, c.names.Ready, id)
 	}
 
 	waitFor(t, 3*time.Second, func() bool {
-		n, _ := client.LLen(ctx, c.shards[0].Keys.Ready).Result()
+		n, _ := client.LLen(ctx, c.names.Ready).Result()
 		return atomic.LoadInt32(&started) == 1 && n == 2
 	}, "expect 1 running and 2 pending")
 
@@ -364,7 +380,7 @@ func TestRegression_ClusterStopKeepsPendingTasks(t *testing.T) {
 	if n := atomic.LoadInt32(&started); n != 1 {
 		t.Errorf("started=%d, want 1", n)
 	}
-	if n, _ := client.LLen(ctx, c.shards[0].Keys.Ready).Result(); n != 2 {
+	if n, _ := client.LLen(ctx, c.names.Ready).Result(); n != 2 {
 		t.Errorf("pending tasks in list=%d, want 2", n)
 	}
 }
@@ -457,9 +473,8 @@ func TestRegression_RedisCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := keys.Task("t", "lost")
-	client.ZRem(ctx, o.shards[0].Keys.Schedule, member)
-	client.LPush(ctx, o.shards[0].Keys.ProcessingPrefix+"dead-instance", member)
-	client.ZAdd(ctx, o.shards[0].Keys.Instances, redis.Z{Score: 1, Member: "dead-instance"})
+	client.ZRem(ctx, o.names.Schedule, member)
+	seedAbandonedDelivery(t, client, o.names, member)
 
 	for i := 0; i < 20; i++ {
 		if err := o.Save(ctx, "t", fmt.Sprintf("id%d", i), 0, i); err != nil {
@@ -485,7 +500,7 @@ func TestRegression_RedisCluster(t *testing.T) {
 	waitFor(t, 20*time.Second, func() bool { return atomic.LoadInt32(&onceRuns) == 22 }, "once tasks not all executed on redis cluster")
 	waitFor(t, 10*time.Second, func() bool { return atomic.LoadInt32(&clusterRuns) >= 3 }, "cluster task not executed on redis cluster")
 
-	for _, q := range []*queue.Queue{o.shards[0].queue, c.shards[0].queue} {
+	for _, q := range []*queue.Queue{o.queue, c.queue} {
 		waitFor(t, 3*time.Second, func() bool {
 			n, err := client.LLen(ctx, q.ProcessingKey()).Result()
 			return err == nil && n == 0
@@ -580,7 +595,7 @@ func TestRegression_OnceCreateWhileQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 3*time.Second, func() bool {
-		n, _ := client.LLen(ctx, o.shards[0].queue.ProcessingKey()).Result()
+		n, _ := client.LLen(ctx, o.queue.ProcessingKey()).Result()
 		return n == 1
 	}, "busy task not started")
 
@@ -588,7 +603,7 @@ func TestRegression_OnceCreateWhileQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 3*time.Second, func() bool {
-		n, _ := client.LLen(ctx, o.shards[0].Keys.Ready).Result()
+		n, _ := client.LLen(ctx, o.names.Ready).Result()
 		return n == 1
 	}, "task not queued")
 
@@ -629,11 +644,10 @@ func TestRegression_OnceStaleEntryDoesNotRunEarly(t *testing.T) {
 	}
 	// 失活实例遗留的旧记录被放回就绪队列
 	member := keys.Task("t", "x")
-	client.LPush(ctx, o.shards[0].Keys.ProcessingPrefix+"dead-instance", member)
-	client.ZAdd(ctx, o.shards[0].Keys.Instances, redis.Z{Score: 1, Member: "dead-instance"})
+	seedAbandonedDelivery(t, client, o.names, member)
 
 	waitFor(t, 15*time.Second, func() bool {
-		_, err := client.ZScore(ctx, o.shards[0].Keys.Instances, "dead-instance").Result()
+		_, err := client.ZScore(ctx, o.names.Instances, "dead-instance").Result()
 		return err == redis.Nil
 	}, "dead instance not recovered")
 	time.Sleep(2 * time.Second)
@@ -641,7 +655,7 @@ func TestRegression_OnceStaleEntryDoesNotRunEarly(t *testing.T) {
 	if n := atomic.LoadInt32(&runs); n != 0 {
 		t.Errorf("task executed %d times before its time", n)
 	}
-	if _, err := client.ZScore(ctx, o.shards[0].Keys.Schedule, member).Result(); err != nil {
+	if _, err := client.ZScore(ctx, o.names.Schedule, member).Result(); err != nil {
 		t.Errorf("schedule lost err:%v", err)
 	}
 	if data, _ := o.Get("t", "x"); data == nil {
@@ -704,7 +718,7 @@ func TestRegression_OnceSlowCallbackFinalizes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dataKey := fmt.Sprintf("timer:{%s}:once_data:%s", o.shards[0].Keys.Prefix, keys.Task("t", "x"))
+	dataKey := fmt.Sprintf("timer:{%s}:once_data:%s", o.names.Prefix, keys.Task("t", "x"))
 	waitFor(t, queue.OpTimeout+5*time.Second, func() bool {
 		n, err := client.Exists(ctx, dataKey).Result()
 		return err == nil && n == 0
@@ -744,7 +758,7 @@ func TestRegression_OnceRetryKeepsDataAlive(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 3*time.Second, func() bool {
-		n, _ := client.LLen(ctx, o.shards[0].queue.ProcessingKey()).Result()
+		n, _ := client.LLen(ctx, o.queue.ProcessingKey()).Result()
 		return n == 1
 	}, "busy task not started")
 
@@ -752,12 +766,12 @@ func TestRegression_OnceRetryKeepsDataAlive(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, 3*time.Second, func() bool {
-		n, _ := client.LLen(ctx, o.shards[0].Keys.Ready).Result()
+		n, _ := client.LLen(ctx, o.names.Ready).Result()
 		return n == 1
 	}, "task not queued")
 
 	// 数据只剩1.5秒有效期，回调需要2秒
-	dataKey := fmt.Sprintf("timer:{%s}:once_data:%s", o.shards[0].Keys.Prefix, keys.Task("t", "x"))
+	dataKey := fmt.Sprintf("timer:{%s}:once_data:%s", o.names.Prefix, keys.Task("t", "x"))
 	if ok, err := client.PExpire(ctx, dataKey, 1500*time.Millisecond).Result(); err != nil || !ok {
 		t.Fatalf("PExpire ok:%v err:%v", ok, err)
 	}

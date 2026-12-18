@@ -46,11 +46,11 @@ def plot(x, title, units, ticks, ymax, series):
 
 
 label(30, 36, "timerx   /   首轮实测 · 从首个任务到期开始计时", 19, "#152943", weight=700)
-runs = [read(k) for k in ("single", "dual", "shards")]
+runs = [read(k) for k in ("single", "dual", "slot")]
 xmax = int(max(d["FinishMS"] for d in runs)/1000) + 1
 plot(78, "一万个任务同时到期", "已完成的不同任务数", list(range(0, xmax, max(1, xmax//5)))+[xmax],
      10000, [(name, color, [(s["ElapsedMS"], s["Completed"]) for s in d["Samples"]])
-             for name, color, d in zip(("单机单实例", "单机双实例", "集群三分片"),
+             for name, color, d in zip(("单机单实例", "单机双实例", "集群单队列"),
                                        ("#315eaa", "#098777", "#9943a8"), runs)])
 limited = read("limited")
 xmax = 4 * (int(limited["FinishMS"]/4000)+1)

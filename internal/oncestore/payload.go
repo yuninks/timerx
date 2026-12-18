@@ -9,13 +9,13 @@ import (
 	"github.com/yuninks/timerx/internal/schedule"
 )
 
-// 数据字段名属于历史 JSON 协议。
+// 每次写入都生成新版本，防止旧回调误删相同内容的新任务。
 type payload struct {
 	TaskTimes []time.Time
 	Data      any
 	RunCount  int // 运行次数
 	JobType   Kind
-	Version   string `json:",omitempty"` // 每次保存都不同，用于识别执行期间任务是否被重新保存
+	Version   string
 }
 
 type Kind string

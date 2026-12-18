@@ -7,20 +7,13 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/yuninks/timerx/internal/keys"
 )
 
-// Cluster 保存周期任务的配置并按任务 ID 路由到分片。
+// Cluster 管理同一业务前缀下的周期任务，回调保存在本机。
 type Cluster struct {
-	options Options
-	shards  []*clusterShard
-	life    *lifecycle
-}
-
-type clusterShard struct {
-	*shard
-	registry sync.Map // 任务 ID 到本机注册的回调
-	pending  sync.Map // 等待写入调度计划的任务
+	*scheduler
+	registry         sync.Map // 任务 ID 到本机注册的回调
+	pendingSchedules sync.Map // 等待写入调度计划的任务
 }
 
 // InitCluster 创建并立即启动调度器。需要先注册再消费时使用 NewCluster。
@@ -44,35 +37,17 @@ func NewCluster(ctx context.Context, client redis.UniversalClient, keyPrefix str
 	if client == nil {
 		return nil, errors.New("redis is nil")
 	}
-	c := &Cluster{options: cfg, life: newLifecycle()}
-	for i := range cfg.shards {
-		part := newShard(ctx, client, "cluster", keys.ShardPrefix(keyPrefix, i, cfg.shards), cfg)
-		c.shards = append(c.shards, &clusterShard{shard: part})
-		c.life.members = append(c.life.members, part)
-	}
-	return c, nil
+	return &Cluster{scheduler: newScheduler(ctx, client, "cluster", keyPrefix, cfg)}, nil
 }
 
-// Start 在本机注册完成后启动全部分片。重复启动已运行的调度器没有副作用。
-func (c *Cluster) Start() error {
-	return c.life.start(func() {
-		for _, s := range c.shards {
-			s.launch(s.scheduleTasks, s.processTask)
-		}
-	})
-}
+// Start 在注册完成后启动调度。重复启动运行中的实例没有副作用。
+func (c *Cluster) Start() error { return c.start(c.runScheduler, c.processTask) }
 
 // Stop 停止后台协程并取消回调，不等待业务返回。
-func (c *Cluster) Stop() {
-	if c.life == nil {
-		return
-	}
-	c.life.stop()
-	<-c.life.stopped
-}
+func (c *Cluster) Stop() { c.stop() }
 
-// Shutdown 停止接收任务，等待回调和确认结束。超过期限后取消业务上下文。
-func (c *Cluster) Shutdown(ctx context.Context) error { return c.life.shutdown(ctx) }
+// Shutdown 停止领取并等待业务回调及确认结束。
+func (c *Cluster) Shutdown(ctx context.Context) error { return c.shutdown(ctx) }
 
 // EveryMonth 按月注册任务。
 func (c *Cluster) EveryMonth(
@@ -215,7 +190,7 @@ func (c *Cluster) addJob(
 	if callback == nil {
 		return ErrCallbackEmpty
 	}
-	part := c.shards[keys.ShardIndex(jobData.TaskId, len(c.shards))]
+
 	_, err := GetNextTime(time.Now().In(c.options.location), jobData)
 	if err != nil {
 		c.options.logger.Errorf(ctx, "Cluster addJob GetNextTime err:%s", err.Error())
@@ -229,12 +204,15 @@ func (c *Cluster) addJob(
 		JobData:    &jobData,
 	}
 
-	if _, loaded := part.registry.LoadOrStore(jobData.TaskId, t); loaded {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closing {
+		return ErrSchedulerClosed
+	}
+	if _, loaded := c.registry.LoadOrStore(jobData.TaskId, t); loaded {
 		return ErrTaskIdExists
 	}
-	part.pending.Store(jobData.TaskId, t)
-
-	c.options.logger.Infof(ctx, "Cluster addJob taskId:%s", jobData.TaskId)
+	c.pendingSchedules.Store(jobData.TaskId, t)
 
 	return nil
 }

@@ -385,12 +385,12 @@ return clu.Shutdown(drain)
 
 `Cluster.Shutdown(ctx)` 和 `Once.Shutdown(ctx)` 先停止调度和领取，保留心跳并等正在执行的回调及其确认操作结束。超时返回 `ctx.Err()` 并触发快速关闭。不要在回调中同步等待自身退出。阻塞领取最多等待一轮 Redis 超时，建议预留至少数秒。原有 `Stop()` 和 `Close()` 不等待回调。取消父 context 也会取消业务，无法强制终止忽略取消的 Go 函数。
 
-### 用例 9：Redis Cluster 分片与升级
+显式停止后，Single 和 Cluster 拒绝注册新任务，Once 拒绝新的读写请求。使用 `errors.Is(err, timerx.ErrSchedulerClosed)` 判断，该错误也匹配 `context.Canceled`。已通过关闭检查的生产请求可以继续完成，Shutdown 仅等待消费者回调及其收尾。关闭共享 Redis 客户端前，请先停止入口并等待业务侧生产请求结束。
 
-`WithShards(4)` 让一个调度器管理 4 个独立分片。周期任务按任务 ID、Once 按完整的 `taskType[:]taskId` 使用 CRC32 取模。每个分片独立选主、维护心跳、消费并限制并发。同一分片的 Lua 键共用一个 hash tag。分片可能落在同一个 Redis 主节点，请检查实际槽位分布。连接池应能容纳阻塞领取及其他 Redis 操作。
+### Redis Cluster 与队列管理
 
-- 默认值 1 保留原前缀。大于 1 时前缀变为 `<prefix>:shard:<总数>:<从零开始的编号>`。生产者和消费者必须使用相同分片数。切换分片数前先排空或迁移旧队列及计划任务，代码不会自动搬迁数据。
-- **升级前先停止并排空旧版消费者**。新版能回收旧版遗留的原始任务 ID，旧版 Leader 不能识别新版处理凭据。避免在同一前缀下混跑两种队列协议。
+同一业务前缀下，Once 和 Cluster 各使用一套调度队列。键名使用相同的 Redis 哈希标签，脚本可在单机或 Redis Cluster 上执行。多实例共享队列，Leader 负责投递到期任务，各实例独立限制回调并发。
+
 - 死信列表由运维检查和清理。Once 死信含业务数据，需限制访问权限，核实业务状态后再重新投递。
 
 ## 配置项
@@ -407,12 +407,11 @@ return clu.Shutdown(drain)
 | `WithCronParserLinux()` | - | 全部 | 5 段 crontab |
 | `WithCronParserDescriptor()` | - | 全部 | 仅 `@every` 等描述符 |
 | `WithCronParserOption(opt)` | - | 全部 | 任意 `cron.ParseOption` |
-| `WithShards(n)` | 1 | Cluster / Once | 逻辑分片数，1 到 1024 |
 | `WithScheduleInterval(d)` | 200ms | Cluster / Once | 扫描间隔，最低 1ms。Cluster 的 EverySpace 需为整毫秒且不小于扫描间隔 |
 | `WithLockLimit(d)` | 24h | Cluster / Once | 任务锁最长续期时间，不能短于回调超时 |
 | `WithPanicRetry(true)` | false | Once | 开启 panic 重试，单次任务延迟 1 秒，列表任务按后续时间点。未指定正数重试上限时，panic 最多重试 3 次，计数与业务重试共享 |
 | `WithBatchSize(n)` | `100` | Cluster / Once | 每次从 zset 移入就绪队列的任务数，小于 1 时按 1 |
-| `WithMaxWorkers(n)` | `100` | Cluster / Once | 每个分片的最大并发回调数，`<=0` 时按 100 |
+| `WithMaxWorkers(n)` | `100` | Cluster / Once | 每个实例的最大并发回调数，`<=0` 时按 100 |
 | `WithMaxRetryCount(n)` | `0`（不限） | Once | 回调重试次数上限 |
 | `WithPriority(p)` | 不启用 | Cluster / Once | 直接指定优先级，越大越新 |
 | `WithPriorityByVersion(v)` | 不启用 | Cluster / Once | 用版本号换算优先级，如 `v1.2.3` |
@@ -429,7 +428,7 @@ return clu.Shutdown(drain)
 | Cluster | `timer:{<prefix>}:cluster_zset` | ZSET | 待执行任务，score 为下次执行时间（毫秒） |
 | Cluster | `timer:{<prefix>}:cluster_list` | LIST | 就绪队列 |
 | Cluster | `timer:{<prefix>}:cluster_instances` | ZSET | 存活实例（score 为 Redis 时间） |
-| Cluster | `timer:{<prefix>}:cluster_processing:<instanceId>` | LIST | 当前实例处理中的任务 |
+| Cluster | `timer:{<prefix>}:cluster_processing:<instanceId>` | LIST | 正在处理的领取凭据 |
 | Cluster | `timer:{<prefix>}:cluster_lock_task_<taskId>` | 锁 | 任务级全局锁，防并发 |
 | 公共 | `<processingKey>:incoming` | LIST | BLMOVE 后等待登记的原始任务 |
 | 公共 | `<processingKey>:receipts` | HASH | 领取凭据到原始任务的映射 |
@@ -440,7 +439,7 @@ return clu.Shutdown(drain)
 | Once | `timer:{<prefix>}:once_list` | LIST | 就绪队列 |
 | Once | `timer:{<prefix>}:once_data:<taskType>[:]<taskId>` | STRING | 任务数据（JSON），最后一次执行时间 + 30 分钟后过期 |
 | Once | `timer:{<prefix>}:once_instances` | ZSET | 存活实例 |
-| Once | `timer:{<prefix>}:once_processing:<instanceId>` | LIST | 处理中任务 |
+| Once | `timer:{<prefix>}:once_processing:<instanceId>` | LIST | 正在处理的领取凭据 |
 | Once | `timer:{<prefix>}:once_lock:<taskType>[:]<taskId>` | 锁 | 任务级全局锁 |
 | 公共 | `timer:{<prefix>}:leader_lock_<cluster\|once>` | 锁 | Leader 选举 |
 | 公共 | `timer:{<prefix>}:leader_<cluster\|once>` | STRING | 当前 Leader 实例（观测用） |
@@ -453,7 +452,7 @@ return clu.Shutdown(drain)
 
 - **Leader 选举**：`leader` 子包通过 Redis 分布式锁选主，每秒校验锁归属；Redis 持续不可用超过 4 秒即主动退位，避免双主长期存在。
 - **调度**：注册和 Leader 换届时批量初始化计划，日常只处理到期任务。Lua 校验 Leader 任期和原有分数，原子入队并设置下一次时间。积压时每轮最多连续处理 32 批，达到扫描间隔的时间预算后让出执行。错过多个周期时只补已保存的那一次。
-- **消费**：BLMOVE 后为每次领取分配独立凭据。每 5 秒续期活跃凭据并回收未登记和租约过期的任务，默认租约为 30 秒。回收不依赖队列空闲。Once 以 Lua 校验任务版本、锁和凭据，原子完成删除或重试保存及 ACK。收尾失败先重试脚本，持续失败可能导致重新投递。
+- **消费**：BLMOVE 后为每次领取分配独立凭据。每 5 秒续期活跃凭据并回收未登记和租约过期的任务，默认租约为 30 秒。处理列表只保存凭据，回收时通过 receipts 查找任务。缺少映射的凭据会被清理，不会作为任务 ID 投递。Once 以 Lua 校验任务版本、锁和凭据，原子完成删除或重试保存及 ACK。收尾失败先重试脚本，持续失败可能导致重新投递。
 - **失败与重试**：Cluster 回调报错或 panic 只记录日志。Once 默认将 panic 转入死信；显式开启重试后，达到上限或无法继续重试时进入死信。
 - **至少一次**：实例崩溃后，Leader 会把其处理中列表里的任务放回就绪队列（心跳 5s、失活判定 30s），因此回调**可能被执行多次**，必须幂等。
 - **防重入**：同一 `taskId` 通过全局锁串行；`Cluster` 在锁被占用时跳过本次，`Once` 在锁被占用时 `nack` 稍后重试。
@@ -466,8 +465,8 @@ return clu.Shutdown(drain)
 3. **时钟依赖**：分布式到期判断和周期计算采用 Redis TIME。Once 延迟时间由生产者计算，仍需同步各主机时钟。
 4. **延迟注册**：找不到本地处理函数时等待 1 秒后重新入队。同 ID 在 60 秒滑动窗口内累计 10 次未注册后进入死信。
 5. **至少一次，不是恰好一次**：网络分区、实例失活回收、Redis 主从切换都可能导致重复执行；回调必须幂等。
-6. **调度开销**：Leader 换届会重新核对本分片全部注册任务，日常开销主要与到期数量有关。
-7. **单 slot 热点**：默认所有任务共享一个槽，可通过 `WithShards` 拆分。
+6. **调度开销**：Leader 换届会重新核对本机全部注册任务，日常开销主要与到期数量有关。
+7. **单 slot 热点**：同一业务前缀下的任务共享一个槽，请监控该节点的负载和延迟。
 8. **Once 的数据会过期**：任务数据 TTL = 最后执行时间 + 30 分钟。如果队列积压超过这个时间，任务数据先过期，取出后会因“数据不存在”被当作已完成而静默丢弃。
 9. **Once 分隔符**：任务 ID 允许包含 `[:]`，任务类型禁止包含该分隔符。
 10. **附加数据必须可 JSON 序列化**：`attachData` 会 `json.Marshal`，`func`、`chan`、未导出字段、`time.Time` 之外的自定义类型需确认往返无损。
@@ -506,7 +505,7 @@ return clu.Shutdown(drain)
 
 **Q：任务量很大怎么办？**
 
-使用 `WithShards` 拆分到多个槽位，按分片配置 `WithBatchSize` 和 `WithMaxWorkers`。以实际积压量、调度延迟、下游容量和 Redis 延迟调整。
+先根据回调耗时和下游容量设置 `WithMaxWorkers`，再按到期积压和 Redis 延迟调整 `WithBatchSize`。可增加使用相同业务前缀的消费实例，注意总并发随实例数增加。
 
 **Q：关闭后任务会丢吗？**
 
@@ -530,22 +529,22 @@ go test -race -count=1 -v ./...
 
 - 连接无密码单机时显式设置 `TIMERX_TEST_PASSWORD=""`。若 Redis 无法连接，相关集成测试会跳过。完整回归时请核对输出中的 `SKIP`。
 - 竞态检测需要 CGO 工具链。GitLab CI 使用 Linux 和 Redis 单机，集群用例需要另行提供集群地址。
-- `distributed_test.go` 和 `regression_test.go` 覆盖实际调度、故障恢复和集群分片。`refactor_test.go` 校验旧版 Redis 数据格式、并发关闭和取消启动。
+- `distributed_test.go` 和 `regression_test.go` 覆盖实际调度、故障恢复和 Redis Cluster 调度。`refactor_test.go` 校验时间列表调度与过期时间、并发关闭和取消启动。
 - 参见[压测工具](bench/README.md)、[内部拆包对比](bench/packages/report.md)和[前一轮重构报告](bench/refactor/report.md)。
 
 ## 目录结构
 
-应用继续导入 `github.com/yuninks/timerx`。根包负责公开接口、组装分片和协调生命周期。原有的 `leader`、`heartbeat`、`priority` 和 `logger` 保留独立导入路径。
+应用继续导入 `github.com/yuninks/timerx`。根包负责公开接口、组装调度器和协调生命周期。原有的 `leader`、`heartbeat`、`priority` 和 `logger` 保留独立导入路径。
 
 ```text
 .
 ├── single.go            # 本机任务注册、查询与删除
 ├── single_scheduler.go  # 本机调度循环、去重与回调
-├── cluster.go           # 周期任务注册和分片路由
+├── cluster.go           # 周期任务注册与启动
 ├── cluster_worker.go    # 周期任务执行与凭据校验
-├── once.go              # 一次性任务接口与分片路由
+├── once.go              # 一次性任务读写与关闭
 ├── once_worker.go       # 一次性任务回调及结果交接
-├── shard.go             # 分片组装、选主与心跳
+├── scheduler.go         # 队列组装、选主与心跳
 ├── lifecycle.go         # 统一启动、停止与排空
 ├── schedule.go          # 分布式计划同步与批量投递
 ├── next_time.go         # 公开时间计算接口
@@ -553,7 +552,7 @@ go test -race -count=1 -v ./...
 ├── types.go             # 公共任务类型和本机注册记录
 ├── error.go             # 对外错误变量
 ├── internal/
-│   ├── keys/            # Redis 键、任务 ID 编码与分片规则
+│   ├── keys/            # Redis 键、任务 ID 编码
 │   ├── queue/           # 领取、并发消费、确认、排空与失活回收
 │   ├── tasklock/        # 任务锁、续约和丢锁取消
 │   ├── scripts/         # 编译时嵌入的调度、锁和队列 Lua 脚本
@@ -571,7 +570,7 @@ go test -race -count=1 -v ./...
 
 ### 修改时需要保持的约定
 
-- **分片与键名**。分片算法、任务编码和键前缀决定已有数据的位置。修改 `internal/keys` 时，应同时验证旧数据读取和回滚路径。
+- **Redis 键名**。同一业务前缀的键使用相同的哈希标签。修改 `internal/keys` 时，确保 Lua 脚本涉及的键位于同一个槽。
 - **任务确认**。`queue.Ack` 由消费循环确认，`queue.Requeue` 退回就绪队列，`queue.Unknown` 处理缺少回调的投递。返回 `queue.Finalized` 时，消费循环不会再发一次确认。Once 的版本校验、重试或清理、凭据确认由同一个 Lua 脚本完成。
 - **关闭顺序**。`Drain` 停止新任务进入，`Draining` 通知调度循环退出，`Drained` 在消费者和回调收尾结束后关闭。正常排空时仍需维持心跳与锁续期。
 - **时间计算**。根包 `schedule.go` 负责 Redis 调度流程，`internal/schedule` 只计算时间。内部包不导入根包，公开类型与内部规则的转换放在 `next_time.go`。

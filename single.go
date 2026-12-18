@@ -14,20 +14,21 @@ import (
 
 // Single 在当前进程内调度周期任务。
 type Single struct {
-	ctx         context.Context
-	cancel      context.CancelFunc
-	logger      logger.Logger
-	location    *time.Location
-	nextTime    time.Time
-	nextTimeMux sync.RWMutex
-	wg          sync.WaitGroup
-	registry    sync.Map      // 按索引保存已注册任务
-	timerIndex  int64         // 最后分配的任务索引
-	stopChan    chan struct{} // 停止信号
-	stopOnce    sync.Once
-	hasRun      sync.Map      // 按任务 ID 和计划时间记录执行时间
-	timeout     time.Duration // 单次任务超时时间
-	cronParser  *cron.Parser  // cron表达式解析器
+	ctx            context.Context
+	cancel         context.CancelFunc
+	logger         logger.Logger
+	location       *time.Location
+	nextTime       time.Time
+	nextTimeMux    sync.RWMutex
+	wg             sync.WaitGroup
+	registry       sync.Map      // 按索引保存已注册任务
+	timerIndex     int64         // 最后分配的任务索引
+	stopChan       chan struct{} // 停止信号
+	stopOnce       sync.Once
+	registrationMu sync.Mutex    // 保证停止后不会再发布新任务
+	hasRun         sync.Map      // 按任务 ID 和计划时间记录执行时间
+	timeout        time.Duration // 单次任务超时时间
+	cronParser     *cron.Parser  // cron表达式解析器
 }
 
 // InitSingle 创建并启动本机定时器。
@@ -65,7 +66,9 @@ func (s *Single) Stop() {
 }
 
 func (s *Single) stop() {
+	s.registrationMu.Lock()
 	close(s.stopChan)
+	s.registrationMu.Unlock()
 
 	if s.cancel != nil {
 		s.cancel()
@@ -264,7 +267,14 @@ func (s *Single) addJob(
 
 	jobData.NextTime = *nextTime
 
-	// 生成唯一索引
+	s.registrationMu.Lock()
+	defer s.registrationMu.Unlock()
+	select {
+	case <-s.stopChan:
+		return 0, ErrSchedulerClosed
+	default:
+	}
+	// 索引在实例内单调递增，删除后不复用。
 	index := atomic.AddInt64(&s.timerIndex, 1)
 
 	t := registeredTask{

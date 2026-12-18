@@ -38,7 +38,7 @@ func Inactive() string { return inactiveScript }
 //go:embed recover.lua
 var recoverScript string
 
-// Recover 返回脚本。重新校验任期和心跳。兼容旧处理列表中直接保存的任务 ID。
+// Recover 返回脚本。校验任期与心跳后，按领取凭据回收失活实例的任务。
 func Recover() string { return recoverScript }
 
 //go:embed unknown.lua

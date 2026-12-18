@@ -86,12 +86,16 @@ func TestRegression_TaskQueue(t *testing.T) {
 		t.Errorf("alive instance recovered: processing=%d list=%d", processingLen(a), listLen())
 	}
 
-	// 失活的实例：任务放回就绪队列，实例被移除
+	// 失活时只重投有映射的任务，孤立凭据不能作为任务 ID 投递。
+	require.NoError(t, client.LPush(ctx, a.processingKey, "orphan").Err())
+	require.NoError(t, client.ZAdd(ctx, a.processingKey+":leases", redis.Z{Member: "orphan", Score: 1}).Err())
 	client.ZAdd(ctx, a.names.Instances, redis.Z{Score: 1, Member: "a"})
 	b.recoverDead(ctx, le)
 	if processingLen(a) != 0 || listLen() != 2 {
 		t.Errorf("dead instance not recovered: processing=%d list=%d", processingLen(a), listLen())
 	}
+	require.Equal(t, []string{"t2", "t3"}, client.LRange(ctx, a.names.Ready, 0, -1).Val())
+	require.Zero(t, client.Exists(ctx, a.processingKey+":leases", a.names.Receipts("a")).Val())
 	if exists, _ := client.ZScore(ctx, a.names.Instances, "a").Result(); exists != 0 {
 		t.Errorf("dead instance not removed")
 	}

@@ -21,7 +21,6 @@ for ((round=1; round<=${ROUNDS:-2}; round++)); do
   trial single "$SINGLE" -n 10000
   trial dual "$SINGLE" -n 10000 -instances 2
   trial slot "$CLUSTER" -n 10000
-  trial shards "$CLUSTER" -n 10000 -shards 3
   trial periodic "$SINGLE" -mode cluster -n 10000
   trial paced "$SINGLE" -n 10000 -rate 1000 -work 10ms
   trial fasttick "$SINGLE" -n 10000 -rate 1000 -work 10ms -tick 20ms

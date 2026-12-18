@@ -8,7 +8,6 @@ import (
 )
 
 type Options struct {
-	shards              int            // 分片数
 	panicRetry          bool           // 是否重试
 	interval, lockLimit time.Duration  // 分布式调度间隔，锁定时间
 	logger              logger.Logger  // 日志
@@ -37,7 +36,6 @@ func defaultOptions() Options {
 	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
 
 	return Options{
-		shards:       1,
 		interval:     200 * time.Millisecond,
 		lockLimit:    24 * time.Hour,
 		logger:       logger.NewLogger(),
@@ -137,7 +135,7 @@ func WithMaxRetryCount(count int) Option {
 	}
 }
 
-// WithMaxWorkers 设置每个分片的最大并发回调数。
+// WithMaxWorkers 设置每个实例的最大并发回调数。
 func WithMaxWorkers(count int) Option {
 	return func(o *Options) {
 		if count <= 0 {
@@ -189,9 +187,6 @@ func WithCronParserDescriptor() Option {
 		o.cronParser = &parser
 	}
 }
-
-// WithShards 设置分片数。所有实例必须使用相同的分片数。
-func WithShards(n int) Option { return func(o *Options) { o.shards = n } }
 
 // WithPanicRetry 设置 Once 回调发生 panic 后是否重试，默认直接写入死信。
 func WithPanicRetry(enabled bool) Option { return func(o *Options) { o.panicRetry = enabled } }

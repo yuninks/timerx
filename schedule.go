@@ -9,33 +9,33 @@ import (
 )
 
 // 限制每轮转移批次，避免积压时长时间占用 Redis。
-const maxBatches = 32
+const maxDispatchBatchesPerTick = 32
 
-func (o *onceShard) batchGetTasks() {
+func (o *Once) dispatchDueTasks() {
 	key, token := o.leader.Lease()
 	if token == "" {
 		return
 	}
-	deadline := time.Now().Add(o.interval)
-	for i := 0; i < maxBatches; i++ {
+	deadline := time.Now().Add(o.options.interval)
+	for i := 0; i < maxDispatchBatchesPerTick; i++ {
 		select {
 		case <-o.queue.Draining():
 			return
 		default:
 		}
-		n, err := o.redis.Eval(o.ctx, scripts.Dispatch(), []string{key, o.Keys.Schedule, o.Keys.Ready}, token, o.batchSize).Int()
+		n, err := o.redis.Eval(o.ctx, scripts.Dispatch(), []string{key, o.names.Schedule, o.names.Ready}, token, o.options.batchSize).Int()
 		if err != nil {
-			o.logger.Errorf(o.ctx, "batch dispatch: %v", err)
+			o.options.logger.Errorf(o.ctx, "batch dispatch: %v", err)
 			return
 		}
-		if n < o.batchSize || time.Now().After(deadline) {
+		if n < o.options.batchSize || time.Now().After(deadline) {
 			return
 		}
 	}
 }
 
 // 仅在注册新任务或选主换届时补写计划，保留更早的待执行时间。
-func (c *clusterShard) seed(keys []string, token string, now time.Time) error {
+func (c *Cluster) initializeSchedules(keys []string, token string, now time.Time) error {
 	var err error
 	args := []any{token}
 	flush := func() bool {
@@ -47,19 +47,19 @@ func (c *clusterShard) seed(keys []string, token string, now time.Time) error {
 			return false
 		}
 		for i := 1; i < len(args); i += 2 {
-			c.pending.Delete(args[i])
+			c.pendingSchedules.Delete(args[i])
 		}
 		args = args[:1]
 		return true
 	}
-	c.pending.Range(func(k, v any) bool {
+	c.pendingSchedules.Range(func(k, v any) bool {
 		next, e := GetNextTime(now, *v.(registeredTask).JobData)
 		if e != nil {
-			c.logger.Errorf(c.ctx, "schedule %v: %v", k, e)
+			c.options.logger.Errorf(c.ctx, "schedule %v: %v", k, e)
 			return true
 		}
 		args = append(args, k, next.UnixMilli())
-		return len(args) < 1+2*c.batchSize || flush()
+		return len(args) < 1+2*c.options.batchSize || flush()
 	})
 	if err == nil {
 		flush()
@@ -67,17 +67,17 @@ func (c *clusterShard) seed(keys []string, token string, now time.Time) error {
 	return err
 }
 
-func (c *clusterShard) schedule(key, token string) error {
-	keys := []string{key, c.Keys.Schedule, c.Keys.Ready}
-	deadline := time.Now().Add(c.interval)
-	for i := 0; i < maxBatches; i++ {
+func (c *Cluster) dispatchDueSchedules(key, token string) error {
+	keys := []string{key, c.names.Schedule, c.names.Ready}
+	deadline := time.Now().Add(c.options.interval)
+	for i := 0; i < maxDispatchBatchesPerTick; i++ {
 		select {
 		case <-c.queue.Draining():
 			return nil
 		default:
 		}
 		// 提交时重新核对任期和原分数，避免请求重放时重复投递。
-		rows, err := c.redis.Eval(c.ctx, scripts.Due(), keys, token, c.batchSize).StringSlice()
+		rows, err := c.redis.Eval(c.ctx, scripts.Due(), keys, token, c.options.batchSize).StringSlice()
 		if err != nil {
 			return err
 		}
@@ -88,9 +88,9 @@ func (c *clusterShard) schedule(key, token string) error {
 		if err != nil {
 			return err
 		}
-		now := time.UnixMilli(ms).In(c.location)
+		now := time.UnixMilli(ms).In(c.options.location)
 		if i == 0 {
-			if err = c.seed(keys, token, now); err != nil {
+			if err = c.initializeSchedules(keys, token, now); err != nil {
 				return err
 			}
 		}
@@ -104,7 +104,7 @@ func (c *clusterShard) schedule(key, token string) error {
 			if v, ok := c.registry.Load(id); ok {
 				t, e := GetNextTime(now, *v.(registeredTask).JobData)
 				if e != nil {
-					c.logger.Errorf(c.ctx, "next %s: %v", id, e)
+					c.options.logger.Errorf(c.ctx, "next %s: %v", id, e)
 				} else {
 					next = t.UnixMilli()
 				}
@@ -115,17 +115,17 @@ func (c *clusterShard) schedule(key, token string) error {
 		if err != nil {
 			return err
 		}
-		if len(rows) < 1+2*c.batchSize || time.Now().After(deadline) {
+		if len(rows) < 1+2*c.options.batchSize || time.Now().After(deadline) {
 			return nil
 		}
 	}
 	return nil
 }
 
-func (c *clusterShard) scheduleTasks() {
-	ticker := time.NewTicker(c.interval)
+func (c *Cluster) runScheduler() {
+	ticker := time.NewTicker(c.options.interval)
 	defer ticker.Stop()
-	var term string
+	var leaderToken string
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -137,19 +137,19 @@ func (c *clusterShard) scheduleTasks() {
 			if token == "" || !c.eligible() {
 				continue
 			}
-			if term != token {
-				c.registry.Range(func(k, v any) bool { c.pending.Store(k, v); return true })
-				term = token
+			if leaderToken != token {
+				c.registry.Range(func(k, v any) bool { c.pendingSchedules.Store(k, v); return true })
+				leaderToken = token
 			}
-			if err := c.schedule(key, token); err != nil {
-				c.logger.Errorf(c.ctx, "schedule: %v", err)
+			if err := c.dispatchDueSchedules(key, token); err != nil {
+				c.options.logger.Errorf(c.ctx, "schedule: %v", err)
 			}
 		}
 	}
 }
 
-func (o *onceShard) scheduleTasks() {
-	ticker := time.NewTicker(o.interval)
+func (o *Once) runScheduler() {
+	ticker := time.NewTicker(o.options.interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -159,7 +159,7 @@ func (o *onceShard) scheduleTasks() {
 			return
 		case <-ticker.C:
 			if o.eligible() && o.leader.IsLeader() {
-				o.batchGetTasks()
+				o.dispatchDueTasks()
 			}
 		}
 	}

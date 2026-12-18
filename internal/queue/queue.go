@@ -27,7 +27,7 @@ type Queue struct {
 
 	redis                              redis.UniversalClient
 	logger                             logger.Logger
-	names                              keys.Shard
+	names                              keys.Names
 	processingKey                      string
 	instanceID                         string
 	heartbeatInterval, instanceTimeout time.Duration
@@ -40,7 +40,7 @@ type Queue struct {
 }
 
 // New 创建只属于当前实例的消费队列。
-func New(r redis.UniversalClient, log logger.Logger, names keys.Shard, id string, limit time.Duration) *Queue {
+func New(r redis.UniversalClient, log logger.Logger, names keys.Names, id string, limit time.Duration) *Queue {
 	return &Queue{
 		redis: r, logger: log, names: names, instanceID: id, limit: limit,
 		processingKey:     names.Processing(id),
